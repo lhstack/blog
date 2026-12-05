@@ -17,7 +17,7 @@ services:
       BLOG_ADMIN_USERNAME: lhstack
       BLOG_ADMIN_PASSWORD: 密码
       BLOG_TYPEWRITER_ZONE: Asia/Shanghai
-      BLOG_SITE_URL: http://lhstack.top
+      BLOG_SITE_URL: ${BLOG_SITE_URL:-https://lhstack.top}
       JVM_OPTS: "-Xms1536m -Xmx1536m -XX:MetaspaceSize=256m -XX:MaxMetaspaceSize=256m -Duser.timezone=Asia/Shanghai"
     volumes:
       - ./logs:/app/logs

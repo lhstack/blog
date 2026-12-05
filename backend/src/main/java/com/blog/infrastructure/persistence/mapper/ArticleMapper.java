@@ -1,6 +1,7 @@
 package com.blog.infrastructure.persistence.mapper;
 
 import com.blog.domain.article.ArticleFeedEntry;
+import com.blog.domain.article.ArticleRepository.PublishedLocation;
 import com.blog.infrastructure.persistence.po.ArticlePo;
 import lombok.Data;
 import org.apache.ibatis.annotations.Arg;
@@ -46,6 +47,19 @@ public interface ArticleMapper {
             @Arg(column = "published_at", javaType = LocalDateTime.class)
     })
     List<ArticleFeedEntry> selectLatestPublishedEntries(@Param("limit") int limit);
+
+    @Select("""
+            SELECT id, COALESCE(updated_at, published_at) AS modified_at
+            FROM blog_article
+            WHERE status = 'PUBLISHED'
+            ORDER BY published_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    @ConstructorArgs({
+            @Arg(column = "id", javaType = Long.class),
+            @Arg(column = "modified_at", javaType = LocalDateTime.class)
+    })
+    List<PublishedLocation> selectPublishedLocations(@Param("limit") int limit);
 
     /** 阅读量自增：单条 UPDATE 原子完成，避免读改写丢失。 */
     @Update("UPDATE blog_article SET view_count = view_count + 1 WHERE id = #{id}")

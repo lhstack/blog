@@ -3,7 +3,6 @@ package com.blog.interfaces.rest.publicapi;
 import com.blog.application.site.RssFeedApplicationService;
 import com.blog.application.site.RssFeedApplicationService.FeedView;
 import com.blog.domain.article.ArticleFeedEntry;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,7 +15,6 @@ import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 import java.io.ByteArrayOutputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -34,11 +32,11 @@ public class PublicRssController {
     private static final Pattern INVALID_XML_CHARS = Pattern.compile("[^\\x09\\x0A\\x0D\\x20-\\uD7FF\\uE000-\\uFFFD\\x{10000}-\\x{10FFFF}]");
 
     private final RssFeedApplicationService feedService;
-    private final URI siteRoot;
+    private final PublicSiteUrl siteUrl;
 
-    public PublicRssController(RssFeedApplicationService feedService, @Value("${blog.site.url}") String siteUrl) {
+    public PublicRssController(RssFeedApplicationService feedService, PublicSiteUrl siteUrl) {
         this.feedService = feedService;
-        this.siteRoot = parseSiteRoot(siteUrl);
+        this.siteUrl = siteUrl;
     }
 
     @GetMapping("/rss.xml")
@@ -61,10 +59,10 @@ public class PublicRssController {
             xml.writeNamespace("atom", ATOM_NS);
             xml.writeStartElement("channel");
             text(xml, "title", feed.title());
-            text(xml, "link", siteRoot.toASCIIString());
+            text(xml, "link", siteUrl.resolve("/"));
             description(xml, feed.description());
             xml.writeEmptyElement("atom", "link", ATOM_NS);
-            xml.writeAttribute("href", siteRoot.resolve("rss.xml").toASCIIString());
+            xml.writeAttribute("href", siteUrl.resolve("/rss.xml"));
             xml.writeAttribute("rel", "self");
             xml.writeAttribute("type", RSS_TYPE);
             for (ArticleFeedEntry entry : feed.entries()) {
@@ -79,7 +77,7 @@ public class PublicRssController {
     }
 
     private void writeItem(XMLStreamWriter xml, ArticleFeedEntry entry) throws XMLStreamException {
-        String url = siteRoot.resolve("articles/" + entry.id()).toASCIIString();
+        String url = siteUrl.resolve("/articles/" + entry.id());
         xml.writeStartElement("item");
         text(xml, "title", entry.title());
         text(xml, "link", url);
@@ -106,15 +104,4 @@ public class PublicRssController {
         xml.writeEndElement();
     }
 
-    private static URI parseSiteRoot(String siteUrl) {
-        URI uri = URI.create(siteUrl);
-        String scheme = uri.getScheme();
-        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                || uri.getHost() == null || uri.getPort() > 65535 || uri.getUserInfo() != null
-                || uri.getRawQuery() != null || uri.getRawFragment() != null
-                || !(uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath()))) {
-            throw new IllegalArgumentException("blog.site.url 必须是站点的绝对 HTTP(S) 根地址");
-        }
-        return uri.resolve("/");
-    }
 }

@@ -85,6 +85,11 @@ public class ArticleRepositoryImpl implements ArticleRepository {
         return articleMapper.selectLatestPublishedEntries(limit);
     }
 
+    @Override
+    public List<PublishedLocation> findPublishedLocations(int limit) {
+        return articleMapper.selectPublishedLocations(limit);
+    }
+
     /** 转义 LIKE 元字符，使用不受数据库反斜杠规则影响的显式转义符。 */
     private static String escapeLike(String keyword) {
         return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";

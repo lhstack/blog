@@ -60,6 +60,13 @@ public final class ArticleViews {
             List<ArticleCard> related) {
     }
 
+    public record PublicPage(Long id, String title, String summary, String content, String cover,
+                             LocalDateTime publishedAt, LocalDateTime updatedAt) {
+    }
+
+    public record SitemapEntry(Long id, LocalDateTime updatedAt) {
+    }
+
     public record ArchiveItem(String year, String month, long count) {
     }
 }

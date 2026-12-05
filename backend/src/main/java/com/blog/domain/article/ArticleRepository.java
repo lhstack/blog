@@ -2,6 +2,7 @@ package com.blog.domain.article;
 
 import com.blog.domain.common.PageResult;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +20,11 @@ public interface ArticleRepository {
 
     /** 最近发布的文章摘要，按发布时间倒序，不考虑置顶。 */
     List<ArticleFeedEntry> findLatestPublishedEntries(int limit);
+
+    /** 站点地图仅查询已发布文章的 ID 和更新时间，不加载正文。 */
+    List<PublishedLocation> findPublishedLocations(int limit);
+
+    record PublishedLocation(Long id, LocalDateTime updatedAt) {}
 
     Article save(Article article);
 

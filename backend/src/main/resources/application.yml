@@ -98,7 +98,7 @@ blog:
     password: admin123
     nickname: 站长
   site:
-    # 公网站点根地址，用于生成 RSS 中的绝对链接。
+    # 公网站点根地址，用于 canonical、分享元数据、sitemap 和 RSS。
     url: ${BLOG_SITE_URL:http://localhost:8080}
     name: 云间小筑
     title: 个人博客

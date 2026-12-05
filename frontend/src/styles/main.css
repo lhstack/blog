@@ -44,6 +44,22 @@ a {
   text-decoration: none;
 }
 
+/* Initial server-rendered content, replaced by the Vue app after mount. */
+.blog-initial {
+  width: min(100% - 2rem, 56rem);
+  margin: 2rem auto;
+  overflow-wrap: anywhere;
+}
+
+.blog-initial nav a {
+  text-decoration: underline;
+}
+
+.blog-initial img {
+  max-width: 100%;
+  height: auto;
+}
+
 ::selection {
   background: rgba(99, 102, 241, 0.24);
 }

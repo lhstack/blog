@@ -187,12 +187,18 @@ java -jar backend/target/blog-backend-1.0.0.jar --spring.profiles.active=prod
 | --- | --- |
 | `BLOG_DATA_DIR` | SQLite、附件和音乐文件目录，默认 `./data`。生产建议使用持久化的绝对路径。 |
 | `BLOG_ADMIN_USERNAME` / `BLOG_ADMIN_PASSWORD` | 初始化管理员的用户名、密码。生产环境不要使用默认凭据；已有账号请通过后台修改密码。 |
-| `BLOG_SITE_URL` | 访客访问的 HTTP(S) 根地址，用于生成 RSS 绝对链接，默认 `http://localhost:8080`。 |
+| `BLOG_SITE_URL` | 访客访问的 HTTP(S) 根地址，用于生成 canonical、分享封面链接、sitemap 和 RSS，默认 `http://localhost:8080`。 |
 | `BLOG_TYPEWRITER_ZONE` | 首页打字机的站点时区，默认 `Asia/Shanghai`。 |
 | `BLOG_LOG_DIR` | 日志目录，默认 `./logs`。 |
 | `SERVER_PORT` | 后端端口，默认 `8080`。 |
 
-若独立部署前端，请将 `/api/**`、`/media/**` 和 `/rss.xml` 转发到后端，其余前端路由回落到 `index.html`。反向代理应关闭 SSE 路径的响应缓冲，避免实时统计被攒成批量输出。
+### SEO 与反向代理
+
+一体化部署时，Spring 会在 `/`、`/articles`、`/archives`、`/about` 和 `/articles/{id}` 的初始 HTML 中生成内容和页面元数据，Vue 加载后继续负责页面交互。公开文章带有 canonical、Open Graph 和 `BlogPosting` 数据；未发布、不存在或已撤回的文章返回 HTTP 404。首屏 HTML 请求不增加阅读量。
+
+生产部署将 `BLOG_SITE_URL`（或对应 Compose 文件的 `BLOG_JAR_SITE_URL` / `BLOG_NATIVE_SITE_URL`）设为访客实际使用的 HTTPS 根地址，例如 `https://lhstack.top`。将 `/robots.txt`、`/sitemap.xml` 和上述页面路由交给应用处理，不要让反向代理把它们改写成静态 `index.html` 或把文章 404 改写成 200。`/sitemap.xml` 只列出公开页面及已发布文章，可提交给 Search Console。
+
+若独立部署前端，将 `/api/**`、`/media/**`、`/rss.xml`、`/robots.txt` 和 `/sitemap.xml` 转发到后端。若前端页面仍由静态站点直接回落到 `index.html`，不会获得服务端首屏 HTML；需要这一能力时推荐使用一体化部署。反向代理应关闭 SSE 路径的响应缓冲，避免实时统计被攒成批量输出。
 
 ### 附件和头像文件路径
 

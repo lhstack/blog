@@ -90,13 +90,33 @@ public class ArticleApplicationService {
     /** 公开详情：草稿不可见；每次读取累加阅读量。 */
     @Transactional
     public ArticleDetail publishedDetail(Long id) {
+        Article article = requirePublishedArticle(id);
+        articleRepository.addViewCount(id);
+        article.registerView();
+        return toDetail(article);
+    }
+
+    /** 服务端首屏读取，不计入阅读量，也不加载交互所需的评论和导航。 */
+    @Transactional(readOnly = true)
+    public ArticleViews.PublicPage publishedPage(Long id) {
+        Article article = requirePublishedArticle(id);
+        return new ArticleViews.PublicPage(article.id(), article.title(), article.summary(), article.content(),
+                article.cover(), article.publishedAt(), article.updatedAt());
+    }
+
+    @Transactional(readOnly = true)
+    public List<ArticleViews.SitemapEntry> publishedSitemap(int limit) {
+        return articleRepository.findPublishedLocations(limit).stream()
+                .map(entry -> new ArticleViews.SitemapEntry(entry.id(), entry.updatedAt()))
+                .toList();
+    }
+
+    private Article requirePublishedArticle(Long id) {
         Article article = requireArticle(id);
         if (!article.isPublished()) {
             throw DomainException.notFound("文章不存在或尚未发布");
         }
-        articleRepository.addViewCount(id);
-        article.registerView();
-        return toDetail(article);
+        return article;
     }
 
     /** 后台详情：可见草稿，不累加阅读量。 */
