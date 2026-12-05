@@ -88,7 +88,7 @@ export const adminApi = {
     const data = new FormData()
     data.append('file', file)
     if (name) data.append('name', name)
-    return http.post('/admin/settings/site/presentation/music', data, { timeout: 120000 })
+    return http.post('/admin/settings/site/presentation/music', data, { timeout: 600000 })
   },
   renameMusic: (id, name) => http.put(`/admin/settings/site/presentation/music/${id}/name`, { name }),
   reorderMusic: (ids) => http.put('/admin/settings/site/presentation/music/order', { ids }),

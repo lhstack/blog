@@ -22,13 +22,14 @@ public class PublicMusicController {
         this.service = service;
     }
 
-    @GetMapping(value = "/{id}", produces = "audio/mpeg")
+    @GetMapping("/{id}")
     public ResponseEntity<Resource> audio(@PathVariable UUID id) {
         // 使用文件资源交给框架处理 Range 请求，不把整首音频加载到内存。
+        var audio = service.audioFile(id);
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType("audio/mpeg"))
+                .contentType(MediaType.parseMediaType(audio.format().mediaType()))
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
-                .body(new PathResource(service.audioFile(id)));
+                .body(new PathResource(audio.path()));
     }
 }

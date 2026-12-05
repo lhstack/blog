@@ -1,7 +1,9 @@
 package com.blog.application.setting;
 
 import com.blog.domain.common.DomainException;
+import com.blog.domain.setting.MusicFormat;
 import com.blog.domain.setting.MusicStorage;
+import com.blog.domain.setting.MusicStorage.AudioFile;
 import com.blog.domain.setting.MusicTrack;
 import com.blog.domain.setting.SitePresentationRepository;
 import org.slf4j.Logger;
@@ -11,10 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.InputStream;
 import java.io.UncheckedIOException;
-import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -22,7 +22,6 @@ public class SitePresentationApplicationService {
     public static final int TRACK_LIMIT = 10;
     public static final int TRACK_NAME_LIMIT = 120;
     public static final int ABOUT_LIMIT = 50_000;
-    public static final long TRACK_SIZE_LIMIT = 20L * 1024 * 1024;
 
     private static final Logger log = LoggerFactory.getLogger(SitePresentationApplicationService.class);
     private final SitePresentationRepository repository;
@@ -57,14 +56,18 @@ public class SitePresentationApplicationService {
     }
 
     public TrackView addTrack(String originalName, String displayName, long size, InputStream source) {
-        if (size <= 0 || size > TRACK_SIZE_LIMIT) {
-            throw DomainException.invalid("请上传不超过 20 MB 的 MP3 文件");
+        if (size <= 0 || size > MusicFormat.MAX_BYTES) {
+            throw DomainException.invalid("请上传不超过 100 MB 的 MP3、PCM WAV 或 FLAC 文件");
         }
-        String fallbackName = trackName(originalName);
+        String filename = originalName == null ? "" : originalName.replace('\\', '/');
+        filename = filename.substring(filename.lastIndexOf('/') + 1).strip();
+        MusicFormat format = MusicFormat.fromFilename(filename)
+                .orElseThrow(() -> DomainException.invalid("背景音乐支持 MP3、PCM WAV 和 FLAC"));
+        String fallbackName = trackName(filename);
         String name = displayName == null || displayName.isBlank() ? fallbackName : validateTrackName(displayName);
         UUID id = UUID.randomUUID();
         MusicTrack track = new MusicTrack(id.toString(), name);
-        storage.store(id, source);
+        storage.store(id, format, source);
         try {
             if (!repository.addTrack(track, TRACK_LIMIT)) {
                 throw DomainException.conflict("最多配置 10 首背景音乐，请先移除一首");
@@ -111,7 +114,7 @@ public class SitePresentationApplicationService {
         }
     }
 
-    public Path audioFile(UUID id) {
+    public AudioFile audioFile(UUID id) {
         if (!repository.hasTrack(id.toString())) {
             throw DomainException.notFound("背景音乐不存在");
         }
@@ -119,12 +122,7 @@ public class SitePresentationApplicationService {
     }
 
     private static String trackName(String filename) {
-        String name = filename == null ? "" : filename.replace('\\', '/');
-        name = name.substring(name.lastIndexOf('/') + 1).strip();
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".mp3")) {
-            throw DomainException.invalid("背景音乐仅支持 MP3 文件");
-        }
-        String title = name.substring(0, name.length() - 4).replaceAll("[\\p{Cc}\\p{Cf}]", "").strip();
+        String title = filename.substring(0, filename.lastIndexOf('.')).replaceAll("[\\p{Cc}\\p{Cf}]", "").strip();
         if (title.isEmpty()) {
             return "未命名曲目";
         }

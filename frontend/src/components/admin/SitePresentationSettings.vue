@@ -4,7 +4,7 @@ import { message } from 'ant-design-vue'
 import { adminApi } from '@/api'
 
 const MAX_TRACKS = 10
-const MAX_FILE_SIZE = 20 * 1024 * 1024
+const MAX_FILE_SIZE = 100 * 1024 * 1024
 const tracks = ref([])
 const loading = ref(true)
 const ready = ref(false)
@@ -35,8 +35,8 @@ function selectMusic(event) {
   const file = event.target.files[0]
   event.target.value = ''
   if (!file || musicBusy.value || tracks.value.length >= MAX_TRACKS) return
-  if (!/\.mp3$/i.test(file.name) || !file.size || file.size > MAX_FILE_SIZE) {
-    message.warning('请选择不超过 20 MB 的 MP3 文件')
+  if (!/\.(mp3|wav|flac)$/i.test(file.name) || !file.size || file.size > MAX_FILE_SIZE) {
+    message.warning('请选择不超过 100 MB 的 MP3、PCM WAV 或 FLAC 文件')
     return
   }
   uploadFile.value = file
@@ -106,7 +106,7 @@ async function runMusicAction(action, run) {
       <h3>背景音乐</h3>
       <span v-if="ready" class="settings-hint">{{ tracks.length }} / {{ MAX_TRACKS }} 首</span>
     </div>
-    <p class="settings-hint">支持 MP3，单首不超过 20 MB。上传即生效，前台按下列顺序循环播放。</p>
+    <p class="settings-hint">支持 MP3、PCM WAV 和 FLAC，单首不超过 100 MB。上传即生效，前台按下列顺序循环播放。</p>
     <a-spin :spinning="loading">
       <div v-if="ready">
         <ol v-if="tracks.length" class="track-list">
@@ -124,7 +124,7 @@ async function runMusicAction(action, run) {
           </li>
         </ol>
         <p v-else class="settings-hint empty">尚未上传音乐，前台不会显示播放器。</p>
-        <input ref="fileInput" type="file" accept=".mp3,audio/mpeg" hidden @change="selectMusic" />
+        <input ref="fileInput" type="file" accept=".mp3,.wav,.flac,audio/mpeg,audio/wav,audio/flac" hidden @change="selectMusic" />
         <div class="settings-actions">
           <a-button
             type="primary"
@@ -132,7 +132,7 @@ async function runMusicAction(action, run) {
             :loading="musicAction === 'upload'"
             :disabled="loading || musicBusy || tracks.length >= MAX_TRACKS"
             @click="fileInput.click()"
-          >上传 MP3</a-button>
+          >上传音乐</a-button>
           <a-button :disabled="loading || musicBusy" @click="load">重新载入</a-button>
         </div>
       </div>

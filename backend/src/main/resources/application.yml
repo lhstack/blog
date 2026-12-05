@@ -26,8 +26,9 @@ spring:
       write-dates-as-timestamps: false
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 21MB
+      # 背景音乐可达 100 MB；附件和头像仍由各自业务入口限制为 20 MB / 5 MB。
+      max-file-size: 100MB
+      max-request-size: 101MB
       resolve-lazily: true
   web:
     resources:

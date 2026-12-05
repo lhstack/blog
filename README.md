@@ -6,7 +6,7 @@
 
 - **前台**：文章列表、分类与标签筛选、归档、关于页、评论、RSS 订阅，以及首页置顶轮播、实时统计和背景音乐。页面支持移动端布局和系统「减少动态效果」设置。
 - **内容管理**：Markdown 编辑与预览、文章发布／撤回／置顶、分类标签维护、评论审核和附件管理。文章、评论、附件的筛选在服务端分页前执行；后台预览不增加阅读量。
-- **站点设置**：站点资料、头像、备案信息、背景音乐和账号资料。独立的「首页打字机」菜单支持最多 30 条文案，可按站点时区配置生效星期、时段和播放顺序；起止相同表示全天，跨午夜以勾选的星期为开始日。
+- **站点设置**：站点资料、头像、备案信息、背景音乐（MP3、PCM WAV、原生 FLAC，单首最多 100 MB）和账号资料。独立的「首页打字机」菜单支持最多 30 条文案，可按站点时区配置生效星期、时段和播放顺序；起止相同表示全天，跨午夜以勾选的星期为开始日。
 
 ## 页面截图
 
@@ -101,6 +101,30 @@ npm run dev
 - 管理后台：<http://localhost:5173/admin/login>
 - Vite 将 `/api` 和 `/rss.xml` 代理到 `localhost:8080`。
 - 本地首次初始化默认账号为 `admin` / `admin123`。仅用于本地开发；生产环境请在首次启动前配置强密码。初始化不会为已存在的同名账号重置密码。
+
+## CLI 与 Skill
+
+`blog` CLI 通过现有 REST API 操作站点，支持前台查询、后台管理、文件传输、RSS 和 SSE。已打包的 CLI 只需要 Node.js 22.18+，不需要安装 npm 依赖。从仓库根目录运行：
+
+```sh
+cp skills/.env.example skills/.env
+chmod 600 skills/.env  # macOS / Linux
+# 编辑 skills/.env，填写 BLOG_URL、BLOG_USERNAME、BLOG_PASSWORD
+node skills/cli/blog.mjs auth login
+node skills/cli/blog.mjs article create --title '新文章' --file ./post.md --json
+node skills/cli/blog.mjs article preview 42   # 42 换成上一步返回的文章 ID
+node skills/cli/blog.mjs article publish 42 --yes
+```
+
+只浏览公开内容时，`.env` 只需填写 `BLOG_URL`。账号密码仅用于显式登录；不要提交或分享填写后的 `.env`。预览不会累计阅读量；新文章默认保存为草稿。发布、删除等操作需要显式 `--yes`。查看 [CLI 命令和 API 覆盖表](skills/references/commands.md)及[操作流程](skills/references/workflows.md)。如需在支持 Skill 的客户端使用，将整个 [`skills/`](skills/) 目录作为一个 `blog` Skill 导入，保留 [`SKILL.md`](skills/SKILL.md)、`.env.example`、`cli/` 和 `references/`。
+
+CLI 源码和测试在 `cli/`。修改源码后，用下面的命令测试并重新生成 `skills/cli/blog.mjs`：
+
+```sh
+npm --prefix cli ci
+npm --prefix cli test
+npm --prefix cli run package:skill
+```
 
 ## Docker Compose 部署
 
@@ -220,6 +244,7 @@ Native 版按 `prod` 生成 AOT，不提供开发接口文档。它暂不支持�
 - 首次启动执行幂等的 [`schema.sql`](backend/src/main/resources/db/schema.sql)，不加载种子数据。使用 SQLite 文件库，无需单独运行数据库服务。
 - 持久化数据放在 `BLOG_DATA_DIR`：`blog.db`、`attachments/` 和 `background-music/`。备份时建议先停服务再备份整个目录，避免 SQLite 的 WAL 与媒体文件不一致；恢复时一起还原。部署新 JAR 不需要替换数据目录。
 - Log4j2 异步写入 `blog-info.log`、`blog-warn.log`、`blog-error.log`，按级别分文件。默认每 7 天或达到 100 MB 滚动压缩，可用 `BLOG_LOG_ROLL_DAYS`、`BLOG_LOG_ROLL_SIZE` 调整；旧归档不会自动删除。
+- 背景音乐最多 10 首，每首不超过 100 MB；支持 MP3、PCM WAV 和原生 FLAC。使用反向代理时，请为音乐上传接口预留至少 101 MB 的请求体上限并检查上传超时（例如 Nginx `client_max_body_size 101m`）。
 - 附件单文件上限 20 MB，可用于 Markdown 或文章封面。只有已发布文章引用的附件可匿名读取；删除前需先解除文章引用。
 - 本地数据库、上传文件、日志、依赖和构建产物都不纳入 Git。前端静态资源的源文件放在 `frontend/`，不手动复制构建产物到后端源码目录。
 
@@ -254,6 +279,8 @@ frontend/
 ├── public/             # 不经 Vite 转换的静态源文件
 └── src/                # 组件、页面、布局、路由、API 与样式
 tools/                  # 本地浏览器诊断与 Native Image 冒烟脚本
+cli/                    # TypeScript CLI 源码、构建配置和测试
+skills/                 # 单个博客 Skill，内含可运行 CLI 和参考文档
 images/                 # README 页面截图
 Dockerfile              # 共享前端构建，提供 Native 和 JAR 镜像目标
 docker-compose.native.yml  # Native Image 容器部署

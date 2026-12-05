@@ -1,18 +1,19 @@
 package com.blog.infrastructure.storage;
 
 import com.blog.domain.common.DomainException;
+import com.blog.domain.setting.MusicFormat;
 import com.blog.domain.setting.MusicStorage;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,16 +30,25 @@ public class FileMusicStorage implements MusicStorage {
     }
 
     @Override
-    public void store(UUID id, InputStream source) {
+    public void store(UUID id, MusicFormat format, InputStream source) {
         try {
             Files.createDirectories(directory);
             Path upload = Files.createTempFile(directory, "upload-", ".tmp");
             try {
-                Files.copy(source, upload, StandardCopyOption.REPLACE_EXISTING);
-                if (!hasMp3Frames(upload)) {
-                    throw DomainException.invalid("文件不是有效的 MP3 音频");
+                try (var output = Files.newOutputStream(upload)) {
+                    long copied = source.transferTo(new BoundedMusicOutput(output));
+                    if (copied == 0) throw DomainException.invalid("音频文件不能为空");
                 }
-                Files.move(upload, path(id));
+                boolean valid = switch (format) {
+                    case MP3 -> hasMp3Frames(upload);
+                    case WAV -> LosslessMusicHeaders.isPcmWave(upload);
+                    case FLAC -> LosslessMusicHeaders.isNativeFlac(upload);
+                };
+                if (!valid) {
+                    throw DomainException.invalid(format == MusicFormat.WAV
+                            ? "文件不是有效的 PCM WAV 音频" : "文件不是有效的 " + format + " 音频");
+                }
+                Files.move(upload, path(id, format));
             } finally {
                 Files.deleteIfExists(upload);
             }
@@ -48,22 +58,55 @@ public class FileMusicStorage implements MusicStorage {
     }
 
     @Override
-    public Optional<Path> find(UUID id) {
-        Path file = path(id);
-        return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? Optional.of(file) : Optional.empty();
+    public Optional<AudioFile> find(UUID id) {
+        for (MusicFormat format : MusicFormat.values()) {
+            Path file = path(id, format);
+            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                return Optional.of(new AudioFile(file, format));
+            }
+        }
+        return Optional.empty();
     }
 
     @Override
     public void remove(UUID id) {
         try {
-            Files.deleteIfExists(path(id));
+            for (MusicFormat format : MusicFormat.values()) {
+                Files.deleteIfExists(path(id, format));
+            }
         } catch (IOException ex) {
             throw new UncheckedIOException("清理背景音乐文件失败", ex);
         }
     }
 
-    private Path path(UUID id) {
-        return directory.resolve(id + ".mp3");
+    private Path path(UUID id, MusicFormat format) {
+        return directory.resolve(id + "." + format.extension());
+    }
+
+    private static final class BoundedMusicOutput extends OutputStream {
+        private final OutputStream target;
+        private long remaining = MusicFormat.MAX_BYTES;
+
+        private BoundedMusicOutput(OutputStream target) {
+            this.target = target;
+        }
+
+        @Override
+        public void write(int value) throws IOException {
+            count(1);
+            target.write(value);
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) throws IOException {
+            count(length);
+            target.write(bytes, offset, length);
+        }
+
+        private void count(int length) {
+            if (length > remaining) throw DomainException.invalid("背景音乐不能超过 100 MB");
+            remaining -= length;
+        }
     }
 
     // 跳过可选的 ID3v2 标签，检查前两个连续的 MPEG Layer III 帧；不信任浏览器提供的 MIME 类型。
