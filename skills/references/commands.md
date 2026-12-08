@@ -31,7 +31,7 @@ Commands default to pretty JSON, or one compact JSON object/value with `--json`.
 | Category and tag management | `category list/create/update/delete`, `tag list/create/update/delete` |
 | Comment queue and moderation | `comment list/approve/reject/delete` |
 | Attachment management | `attachment list/upload/download/rename/delete` |
-| Site identity, filing information and site avatar | `site identity-get/identity-set/settings-get/settings-set/avatar-get/avatar-set/avatar-upload` |
+| Site identity, public contact links, filing information and site avatar | `site identity-get/identity-set/settings-get/settings-set/avatar-get/avatar-set/avatar-upload` |
 | About page and typewriter schedule | `site about-get/about-set/typewriter-get/typewriter-set` |
 | Background music | `music list/upload/rename/order/remove` |
 
@@ -48,10 +48,12 @@ Commands default to pretty JSON, or one compact JSON object/value with `--json`.
 | `tag create/update` | `name`, `color` |
 | `public comment` | `author`, `content`, optional `email`, `website` |
 | `profile set` | `nickname`, optional `avatar`, `email` |
-| `site identity-set` | `name`, `title`, `description` |
+| `site identity-set` | `name`, `title`, `description`, optional `github`, `email` |
 | `site settings-set` | `icpNumber`, `policeNumber`, `policeUrl` |
 | `site avatar-set` | `url` (empty string resets the setting) |
 | `site typewriter-set` | `entries`: array of `{ "text": "…", "daysMask": 127, "startMinute": 0, "endMinute": 0 }` (Mon=1, Sun=64; equal times mean all day) |
+
+For `site identity-set --data FILE`, keep the current `name`, `title`, and `description` in the JSON unless changing them. Missing or blank identity text resets that field to its default. On servers that support site contact settings, `github` accepts an HTTPS GitHub profile, organization, or repository URL (not the GitHub homepage), and `email` accepts a public contact email address, not the administrator's account email. Omit a contact field to keep its current value; send `""` to clear it and hide its public link. These settings are stored on the server, not in the Skill's `.env`.
 
 Article commands accept either `--data` or Markdown `--file` with `--title` and optional `--summary`, `--cover`, `--category-id`, `--tag-ids` (comma-separated). New articles are always drafts. `article update` is a **full replacement** and can change live content; read existing fields and preserve those you are not changing. `site about-set --file ABOUT.md` reads Markdown; an empty file clears the about page.
 

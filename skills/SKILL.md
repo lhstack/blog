@@ -8,7 +8,7 @@ description: Use the bundled blog CLI to browse the blog, publish Markdown artic
 Use the packaged CLI at `cli/blog.mjs` for all blog operations. Paths in this skill are relative to the folder containing this `SKILL.md`. Run `node cli/blog.mjs --help` from that folder, or use the absolute path to the file from another directory. Only Node.js 22.18+ is required; do not install dependencies or rebuild the CLI in the skill folder.
 
 - Consult [Commands and payloads](references/commands.md) for flags, authentication, output, and API coverage.
-- Consult [Workflows](references/workflows.md) for publishing, maintenance, and visitor operations.
+- Consult [Workflows](references/workflows.md) for publishing, maintenance, visitor operations, and updating the site's public GitHub link or contact email.
 
 ## Configure the site
 
