@@ -109,14 +109,14 @@ npm run dev
 ```sh
 cp skills/.env.example skills/.env
 chmod 600 skills/.env  # macOS / Linux
-# 编辑 skills/.env，填写 BLOG_URL、BLOG_USERNAME、BLOG_PASSWORD
-node skills/cli/blog.mjs auth login
+# 编辑 skills/.env，填写 BLOG_URL 和有效的 BLOG_TOKEN
+node skills/cli/blog.mjs config check --json
 node skills/cli/blog.mjs article create --title '新文章' --file ./post.md --json
 node skills/cli/blog.mjs article preview 42   # 42 换成上一步返回的文章 ID
 node skills/cli/blog.mjs article publish 42 --yes
 ```
 
-只浏览公开内容时，`.env` 只需填写 `BLOG_URL`。账号密码仅用于显式登录；不要提交或分享填写后的 `.env`。预览不会累计阅读量；新文章默认保存为草稿。发布、删除等操作需要显式 `--yes`。查看 [CLI 命令和 API 覆盖表](skills/references/commands.md)及[操作流程](skills/references/workflows.md)。如需在支持 Skill 的客户端使用，将整个 [`skills/`](skills/) 目录作为一个 `blog` Skill 导入，保留 [`SKILL.md`](skills/SKILL.md)、`.env.example`、`cli/` 和 `references/`。
+只浏览公开内容时，`.env` 只需填写 `BLOG_URL`。`config check` 用只读请求检查管理员权限，通过后不需要登录。如果没有可用 Token，也可以清除覆盖会话的 `BLOG_TOKEN`，在 `skills/.env` 填写 `BLOG_URL`、`BLOG_USERNAME` 和 `BLOG_PASSWORD`，然后在自己的终端运行 `node skills/cli/blog.mjs auth login`。不要提交或分享填写后的 `.env`。预览不会累计阅读量；新文章默认保存为草稿。发布、删除等操作需要显式 `--yes`。查看 [CLI 命令和 API 覆盖表](skills/references/commands.md)及[操作流程](skills/references/workflows.md)。如需在支持 Skill 的客户端使用，将整个 [`skills/`](skills/) 目录作为一个 `blog` Skill 导入，保留 [`SKILL.md`](skills/SKILL.md)、`.env.example`、`cli/` 和 `references/`。
 
 CLI 源码和测试在 `cli/`。修改源码后，用下面的命令测试并重新生成 `skills/cli/blog.mjs`：
 

@@ -43,6 +43,7 @@ export const commands: Record<string, Operation> = Object.assign(Object.create(n
   'public site-avatar': download('/media/site-avatar/:filename'),
   'public profile-avatar': download('/media/profile-avatar/:filename'),
 
+  'config check': get(profile),
   'auth login': post('/api/auth/login', 'login'),
   'auth status': get(profile),
   'auth logout': post(`${profile}/logout`, undefined, { signOut: true }),

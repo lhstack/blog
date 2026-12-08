@@ -30,17 +30,22 @@ function sessionPaths(site: URL) {
   return { directory, file: join(directory, `${key}.json`) };
 }
 
-export async function tokenFor(site: URL): Promise<string | undefined> {
-  if (process.env.BLOG_TOKEN) return process.env.BLOG_TOKEN;
+export type Credential = { token: string; source: 'environment' | 'dotenv' | 'session' };
+
+export async function credentialFor(site: URL, fileToken: () => string | undefined): Promise<Credential | undefined> {
+  const injected = process.env.BLOG_TOKEN?.trim();
+  if (injected) return { token: injected, source: 'environment' };
+  const configured = fileToken();
+  if (configured) return { token: configured, source: 'dotenv' };
   try {
     const session = JSON.parse(await readFile(sessionPaths(site).file, 'utf8'));
-    if (session.origin !== site.origin || typeof session.token !== 'string' || !session.token) {
-      throw new CliError('Invalid stored session; log in again');
+    if (!session || session.origin !== site.origin || typeof session.token !== 'string' || !session.token) {
+      throw new CliError('Invalid stored session');
     }
-    return session.token;
+    return { token: session.token, source: 'session' };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    if (error instanceof SyntaxError) throw new CliError('Invalid stored session; log in again');
+    if (error instanceof SyntaxError) throw new CliError('Invalid stored session');
     throw error;
   }
 }
@@ -53,9 +58,8 @@ export async function saveToken(site: URL, token: string) {
   try { await rename(temporary, file); } finally { await rm(temporary, { force: true }); }
 }
 
-export async function clearToken(site: URL) {
-  // If an injected token is used, revoking it must not erase a different local session.
-  if (!process.env.BLOG_TOKEN) await rm(sessionPaths(site).file, { force: true });
+export async function clearSession(site: URL) {
+  await rm(sessionPaths(site).file, { force: true });
 }
 
 export async function passwords(readStdin: boolean, labels: string[]) {

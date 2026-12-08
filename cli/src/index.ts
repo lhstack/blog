@@ -8,8 +8,9 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
 import { parseArgs } from 'node:util';
 import { commands, type Operation } from './commands.js';
-import { configuredPassword, configuredSite, configuredUsername, readConfig } from './config.js';
-import { CliError, clearToken, passwords, requireSecureAuth, saveToken, tokenFor } from './session.js';
+import { configuredPassword, configuredSite, configuredToken, configuredUsername, readConfig } from './config.js';
+import { CliError, clearSession, credentialFor, passwords, requireSecureAuth, saveToken } from './session.js';
+import type { Credential } from './session.js';
 
 type Options = Record<string, string | boolean | undefined>;
 type Json = Record<string, unknown>;
@@ -47,7 +48,7 @@ function help(name?: string, operation?: Operation) {
   if (name && operation) console.log(usage(name, operation));
   else console.log('Usage: blog <command> [options]\n\n' + Object.entries(commands).map(([key, value]) => usage(key, value)).join('\n'));
   console.log('\nGlobal: --url <site-origin> (overrides BLOG_URL from the environment or .env), --json, --help.');
-  console.log('For setup, copy .env.example to .env beside SKILL.md. See skills/references/commands.md for payloads.');
+  console.log('Run config check to verify administrator access without logging in. See references/commands.md for setup.');
 }
 
 function jsonObject(text: string, label: string): Json {
@@ -188,6 +189,22 @@ async function failure(response: Response) {
   return new CliError(message, response.status);
 }
 
+const credentialHelp = 'Set BLOG_URL and a valid BLOG_TOKEN in .env beside SKILL.md. ' +
+  'Or, to use a saved session, clear any BLOG_TOKEN overrides, set BLOG_URL, BLOG_USERNAME and BLOG_PASSWORD in .env, ' +
+  'then run from the skill folder: node cli/blog.mjs auth login';
+
+function credentialError(message: string, status?: number) {
+  return new CliError(`${message} ${credentialHelp}`, status);
+}
+
+async function checkProfile(response: Response, site: URL, credential: Credential, json: boolean) {
+  const profile: unknown = await response.json().catch(() => null);
+  if (!isObject(profile) || !Number.isSafeInteger(profile.id) || typeof profile.username !== 'string' || !profile.username.trim()) {
+    throw new CliError('Expected an administrator profile from the configured site');
+  }
+  writeResult({ authenticated: true, site: site.origin, source: credential.source }, json);
+}
+
 async function run(args: string[]) {
   const words = args.slice(0, 2).join(' ');
   const name = commands[words] ? words : commands[args[0]] ? args[0] : undefined;
@@ -206,14 +223,19 @@ async function run(args: string[]) {
   const url = requestUrl(site, operation, positionals, values);
   const auth = url.pathname.startsWith('/api/admin/');
   const login = operation.input === 'login';
+  const check = name === 'config check';
   if (auth || login) requireSecureAuth(site);
-  const token = auth ? await tokenFor(site) : undefined;
-  if (auth && !token) throw new CliError('Not logged in for this site; run blog auth login');
+  const credential = auth ? await credentialFor(site, () => configuredToken(config, site)).catch(error => {
+    if (error instanceof CliError) throw credentialError(error.message);
+    throw error;
+  }) : undefined;
+  if (auth && !credential) throw credentialError('No administrator credential for this site.');
+  if (credential && !/^[\x21-\x7e]+$/.test(credential.token)) throw credentialError('Invalid BLOG_TOKEN or saved session token format.');
   const out = operation.output === 'download' ? required(values, 'out') : undefined;
   const limit = values.count === undefined ? Infinity : positiveInteger(required(values, 'count'), '--count');
   const payloadValue = login ? await loginPayload(config, site, values) : await payload(operation, values);
   const headers = new Headers({ Accept: { download: '*/*', rss: 'application/rss+xml', sse: 'text/event-stream', json: 'application/json' }[operation.output ?? 'json'] });
-  if (token) headers.set('blog-token', token);
+  if (credential) headers.set('blog-token', credential.token);
   if (payloadValue && !(payloadValue instanceof FormData)) headers.set('Content-Type', 'application/json');
   const body = payloadValue instanceof FormData ? payloadValue : payloadValue ? JSON.stringify(payloadValue) : undefined;
   const response = await fetch(url, {
@@ -225,9 +247,19 @@ async function run(args: string[]) {
       await response.body?.cancel();
       throw new CliError('Login failed; check the site and credentials', response.status);
     }
-    if (response.status === 401 && auth) await clearToken(site);
+    if (response.status === 401 && credential) {
+      await response.body?.cancel();
+      if (!check && credential.source === 'session') await clearSession(site);
+      throw credentialError(`The server rejected the administrator credential (${credential.source}).`, response.status);
+    }
+    if (check) {
+      await response.body?.cancel();
+      if (response.status === 403) throw credentialError('The server denied administrator access.', response.status);
+      throw new CliError('Unable to verify administrator access; check the site URL and server response', response.status);
+    }
     throw await failure(response);
   }
+  if (check && credential) return checkProfile(response, site, credential, Boolean(values.json));
   if (out) return saveDownload(response, out, Boolean(values.json));
   if (operation.output === 'sse') return watch(response, limit);
   if (operation.output === 'rss') {
@@ -240,7 +272,7 @@ async function run(args: string[]) {
     await saveToken(site, result.token);
     result = { authenticated: true, site: site.origin };
   }
-  if (operation.signOut) await clearToken(site);
+  if (operation.signOut && credential?.source === 'session') await clearSession(site);
   if (operation.select === 'tracks') {
     const source = name === 'public playlist' && isObject(result) ? result.presentation : result;
     if (!isObject(source) || !Array.isArray(source.tracks)) throw new CliError('Invalid playlist response');

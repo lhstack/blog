@@ -15,8 +15,8 @@ export async function readConfig() {
     throw new CliError('Cannot read .env; check its file permissions');
   }
   try {
-    const { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD } = parseEnv(text);
-    return { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD };
+    const { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD, BLOG_TOKEN } = parseEnv(text);
+    return { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD, BLOG_TOKEN };
   } catch {
     throw new CliError('Cannot parse .env; check its KEY=value syntax');
   }
@@ -28,6 +28,12 @@ export function configuredSite(config: Config, override?: string) {
   const input = override ?? process.env.BLOG_URL ?? config.BLOG_URL;
   if (!input?.trim()) throw new CliError(`Missing site URL. ${setupHint} (BLOG_URL), or pass --url <site-origin>`);
   return siteUrl(input);
+}
+
+export function configuredToken(config: Config, site: URL) {
+  const token = config.BLOG_TOKEN?.trim();
+  if (!token || !config.BLOG_URL?.trim()) return undefined;
+  return siteUrl(config.BLOG_URL).origin === site.origin ? token : undefined;
 }
 
 export function configuredUsername(config: Config, site: URL) {

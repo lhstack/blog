@@ -46,6 +46,7 @@ var commands = Object.assign(/* @__PURE__ */ Object.create(null), {
   "public attachment": download("/media/:filename"),
   "public site-avatar": download("/media/site-avatar/:filename"),
   "public profile-avatar": download("/media/profile-avatar/:filename"),
+  "config check": get(profile),
   "auth login": post("/api/auth/login", "login"),
   "auth status": get(profile),
   "auth logout": post(`${profile}/logout`, void 0, { signOut: true }),
@@ -140,20 +141,24 @@ function sessionPaths(site) {
   const key = createHash("sha256").update(site.origin).digest("hex");
   return { directory, file: join(directory, `${key}.json`) };
 }
-async function tokenFor(site) {
-  if (process.env.BLOG_TOKEN)
-    return process.env.BLOG_TOKEN;
+async function credentialFor(site, fileToken) {
+  const injected = process.env.BLOG_TOKEN?.trim();
+  if (injected)
+    return { token: injected, source: "environment" };
+  const configured = fileToken();
+  if (configured)
+    return { token: configured, source: "dotenv" };
   try {
     const session = JSON.parse(await readFile(sessionPaths(site).file, "utf8"));
-    if (session.origin !== site.origin || typeof session.token !== "string" || !session.token) {
-      throw new CliError("Invalid stored session; log in again");
+    if (!session || session.origin !== site.origin || typeof session.token !== "string" || !session.token) {
+      throw new CliError("Invalid stored session");
     }
-    return session.token;
+    return { token: session.token, source: "session" };
   } catch (error) {
     if (error.code === "ENOENT")
       return void 0;
     if (error instanceof SyntaxError)
-      throw new CliError("Invalid stored session; log in again");
+      throw new CliError("Invalid stored session");
     throw error;
   }
 }
@@ -168,9 +173,8 @@ async function saveToken(site, token) {
     await rm(temporary, { force: true });
   }
 }
-async function clearToken(site) {
-  if (!process.env.BLOG_TOKEN)
-    await rm(sessionPaths(site).file, { force: true });
+async function clearSession(site) {
+  await rm(sessionPaths(site).file, { force: true });
 }
 async function passwords(readStdin, labels) {
   if (readStdin) {
@@ -225,8 +229,8 @@ async function readConfig() {
     throw new CliError("Cannot read .env; check its file permissions");
   }
   try {
-    const { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD } = parseEnv(text);
-    return { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD };
+    const { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD, BLOG_TOKEN } = parseEnv(text);
+    return { BLOG_URL, BLOG_USERNAME, BLOG_PASSWORD, BLOG_TOKEN };
   } catch {
     throw new CliError("Cannot parse .env; check its KEY=value syntax");
   }
@@ -236,6 +240,12 @@ function configuredSite(config, override) {
   if (!input?.trim())
     throw new CliError(`Missing site URL. ${setupHint} (BLOG_URL), or pass --url <site-origin>`);
   return siteUrl(input);
+}
+function configuredToken(config, site) {
+  const token = config.BLOG_TOKEN?.trim();
+  if (!token || !config.BLOG_URL?.trim())
+    return void 0;
+  return siteUrl(config.BLOG_URL).origin === site.origin ? token : void 0;
 }
 function configuredUsername(config, site) {
   if (!config.BLOG_URL?.trim() || siteUrl(config.BLOG_URL).origin !== site.origin) {
@@ -296,7 +306,7 @@ function help(name, operation) {
   else
     console.log("Usage: blog <command> [options]\n\n" + Object.entries(commands).map(([key, value]) => usage(key, value)).join("\n"));
   console.log("\nGlobal: --url <site-origin> (overrides BLOG_URL from the environment or .env), --json, --help.");
-  console.log("For setup, copy .env.example to .env beside SKILL.md. See skills/references/commands.md for payloads.");
+  console.log("Run config check to verify administrator access without logging in. See references/commands.md for setup.");
 }
 function jsonObject(text, label) {
   let result;
@@ -450,6 +460,17 @@ async function failure(response) {
     await response.body?.cancel();
   return new CliError(message, response.status);
 }
+var credentialHelp = "Set BLOG_URL and a valid BLOG_TOKEN in .env beside SKILL.md. Or, to use a saved session, clear any BLOG_TOKEN overrides, set BLOG_URL, BLOG_USERNAME and BLOG_PASSWORD in .env, then run from the skill folder: node cli/blog.mjs auth login";
+function credentialError(message, status) {
+  return new CliError(`${message} ${credentialHelp}`, status);
+}
+async function checkProfile(response, site, credential, json) {
+  const profile2 = await response.json().catch(() => null);
+  if (!isObject(profile2) || !Number.isSafeInteger(profile2.id) || typeof profile2.username !== "string" || !profile2.username.trim()) {
+    throw new CliError("Expected an administrator profile from the configured site");
+  }
+  writeResult({ authenticated: true, site: site.origin, source: credential.source }, json);
+}
 async function run(args) {
   const words = args.slice(0, 2).join(" ");
   const name = commands[words] ? words : commands[args[0]] ? args[0] : void 0;
@@ -471,17 +492,24 @@ async function run(args) {
   const url = requestUrl(site, operation, positionals, values);
   const auth = url.pathname.startsWith("/api/admin/");
   const login = operation.input === "login";
+  const check = name === "config check";
   if (auth || login)
     requireSecureAuth(site);
-  const token = auth ? await tokenFor(site) : void 0;
-  if (auth && !token)
-    throw new CliError("Not logged in for this site; run blog auth login");
+  const credential = auth ? await credentialFor(site, () => configuredToken(config, site)).catch((error) => {
+    if (error instanceof CliError)
+      throw credentialError(error.message);
+    throw error;
+  }) : void 0;
+  if (auth && !credential)
+    throw credentialError("No administrator credential for this site.");
+  if (credential && !/^[\x21-\x7e]+$/.test(credential.token))
+    throw credentialError("Invalid BLOG_TOKEN or saved session token format.");
   const out = operation.output === "download" ? required(values, "out") : void 0;
   const limit = values.count === void 0 ? Infinity : positiveInteger(required(values, "count"), "--count");
   const payloadValue = login ? await loginPayload(config, site, values) : await payload(operation, values);
   const headers = new Headers({ Accept: { download: "*/*", rss: "application/rss+xml", sse: "text/event-stream", json: "application/json" }[operation.output ?? "json"] });
-  if (token)
-    headers.set("blog-token", token);
+  if (credential)
+    headers.set("blog-token", credential.token);
   if (payloadValue && !(payloadValue instanceof FormData))
     headers.set("Content-Type", "application/json");
   const body = payloadValue instanceof FormData ? payloadValue : payloadValue ? JSON.stringify(payloadValue) : void 0;
@@ -497,10 +525,22 @@ async function run(args) {
       await response.body?.cancel();
       throw new CliError("Login failed; check the site and credentials", response.status);
     }
-    if (response.status === 401 && auth)
-      await clearToken(site);
+    if (response.status === 401 && credential) {
+      await response.body?.cancel();
+      if (!check && credential.source === "session")
+        await clearSession(site);
+      throw credentialError(`The server rejected the administrator credential (${credential.source}).`, response.status);
+    }
+    if (check) {
+      await response.body?.cancel();
+      if (response.status === 403)
+        throw credentialError("The server denied administrator access.", response.status);
+      throw new CliError("Unable to verify administrator access; check the site URL and server response", response.status);
+    }
     throw await failure(response);
   }
+  if (check && credential)
+    return checkProfile(response, site, credential, Boolean(values.json));
   if (out)
     return saveDownload(response, out, Boolean(values.json));
   if (operation.output === "sse")
@@ -516,8 +556,8 @@ async function run(args) {
     await saveToken(site, result.token);
     result = { authenticated: true, site: site.origin };
   }
-  if (operation.signOut)
-    await clearToken(site);
+  if (operation.signOut && credential?.source === "session")
+    await clearSession(site);
   if (operation.select === "tracks") {
     const source = name === "public playlist" && isObject(result) ? result.presentation : result;
     if (!isObject(source) || !Array.isArray(source.tracks))

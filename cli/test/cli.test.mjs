@@ -99,7 +99,7 @@ test('Bundled Skill CLI validates .env before sending requests and binds credent
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
-    requests.push({ path: req.url, body });
+    requests.push({ path: req.url, method: req.method, token: req.headers['blog-token'], body });
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/api/auth/login') {
       if (JSON.parse(body).username === 'reject') {
@@ -107,6 +107,13 @@ test('Bundled Skill CLI validates .env before sending requests and binds credent
       } else {
         res.end(JSON.stringify({ token }));
       }
+    } else if (req.url === '/api/admin/profile') {
+      if (req.headers['blog-token'] === 'redirect-token') return res.writeHead(302, { Location: '/not-followed' }).end();
+      if (req.headers['blog-token'] === 'malformed-profile-token') return res.end(JSON.stringify({ message: secret }));
+      if (req.headers['blog-token'] !== token) return res.writeHead(401).end(JSON.stringify({ message: secret }));
+      res.end(JSON.stringify({ id: 1, username: 'private-profile', email: 'private-profile@example.invalid' }));
+    } else if (req.url === '/api/admin/categories' && req.headers['blog-token'] === 'stale-file-token') {
+      res.writeHead(401).end(JSON.stringify({ message: secret }));
     } else {
       res.end(JSON.stringify({ site: 'mock' }));
     }
@@ -145,9 +152,39 @@ test('Bundled Skill CLI validates .env before sending requests and binds credent
   const publicSite = await cli(['public', 'site']);
   assert.equal(publicSite.exit, 0, publicSite.stderr);
   assert.equal(requests.at(-1).body, '');
+  await fails(['config', 'check'], /No administrator credential.*BLOG_TOKEN.*node cli\/blog\.mjs auth login/);
   await fails(['auth', 'login'], /Missing BLOG_USERNAME/);
   await writeFile(skillEnv, `BLOG_URL=${site}\nBLOG_USERNAME=admin\nBLOG_PASSWORD=\n`);
   await fails(['auth', 'login'], /Missing BLOG_PASSWORD/);
+
+  await writeFile(skillEnv, `BLOG_URL=${site}\nBLOG_TOKEN=${token}\n`);
+  const check = await cli(['config', 'check']);
+  assert.equal(check.exit, 0, check.stderr);
+  assert.deepEqual(JSON.parse(check.stdout), { authenticated: true, site, source: 'dotenv' });
+  assert.deepEqual(requests.at(-1), { method: 'GET', path: '/api/admin/profile', token, body: '' });
+  assert.equal((await cli(['category', 'list'])).exit, 0);
+  assert.equal(requests.at(-1).token, token);
+  assert.equal((await cli(['public', 'site'])).exit, 0);
+  assert.equal(requests.at(-1).token, undefined);
+  await fails(['config', 'check', '--url', `http://localhost:${port}`], /BLOG_TOKEN.*node cli\/blog\.mjs auth login/);
+  await fails(['category', 'list'], /No administrator credential/, { BLOG_URL: `http://localhost:${port}` });
+  assert.deepEqual(JSON.parse((await cli(['config', 'check'], { BLOG_TOKEN: token })).stdout),
+    { authenticated: true, site, source: 'environment' });
+  const badToken = await cli(['config', 'check'], { BLOG_TOKEN: 'stale-token' });
+  assert.equal(badToken.exit, 1);
+  assert.equal(JSON.parse(badToken.stderr).status, 401);
+  assert.match(badToken.stderr, /node cli\/blog\.mjs auth login/);
+  assert(!badToken.stderr.includes(secret) && !badToken.stderr.includes('stale-token'));
+  await fails(['config', 'check'], /Invalid BLOG_TOKEN/, { BLOG_TOKEN: 'not\na-token' });
+  const redirected = await cli(['config', 'check'], { BLOG_TOKEN: 'redirect-token' });
+  assert.equal(redirected.exit, 1);
+  assert.equal(JSON.parse(redirected.stderr).status, 302);
+  assert(!requests.some(request => request.path === '/not-followed'));
+  const malformed = await cli(['config', 'check'], { BLOG_TOKEN: 'malformed-profile-token' });
+  assert.equal(malformed.exit, 1);
+  assert.match(malformed.stderr, /Expected an administrator profile/);
+  assert(!malformed.stderr.includes(secret));
+  assert(!requests.some(request => request.path === '/api/auth/login'));
 
   const password = `${secret} # spaces`;
   await writeFile(skillEnv, `BLOG_URL=${site}\nBLOG_USERNAME=admin\nBLOG_PASSWORD="${password}"\n`);
@@ -159,6 +196,23 @@ test('Bundled Skill CLI validates .env before sending requests and binds credent
   assert.deepEqual(JSON.parse(login.stdout), { authenticated: true, site });
   assert.deepEqual(JSON.parse(requests.at(-1).body), { username: 'admin', password });
   assert(!login.stdout.includes(secret) && !login.stdout.includes(token));
+  const cached = await cli(['config', 'check']);
+  assert.equal(cached.exit, 0, cached.stderr);
+  assert.deepEqual(JSON.parse(cached.stdout), { authenticated: true, site, source: 'session' });
+  const [session] = await readdir(env.BLOG_CONFIG_DIR);
+  const sessionFile = join(env.BLOG_CONFIG_DIR, session);
+  const saved = await readFile(sessionFile, 'utf8');
+  await writeFile(sessionFile, JSON.stringify({ origin: site, token: 'expired-token' }));
+  const expired = await cli(['config', 'check']);
+  assert.equal(expired.exit, 1);
+  assert.equal(JSON.parse(expired.stderr).status, 401);
+  assert.equal(JSON.parse(await readFile(sessionFile, 'utf8')).token, 'expired-token');
+  await writeFile(sessionFile, saved);
+  await writeFile(skillEnv, `BLOG_URL=${site}\nBLOG_TOKEN=stale-file-token\nBLOG_USERNAME=admin\n`);
+  const staleFile = await cli(['category', 'list']);
+  assert.equal(staleFile.exit, 1, staleFile.stdout);
+  assert.equal(JSON.parse(staleFile.stderr).status, 401);
+  assert.equal(await readFile(sessionFile, 'utf8'), saved);
 
   const stdinLogin = await cli(['auth', 'login', '--password-stdin'], {}, 'stdin-password\n');
   assert.equal(stdinLogin.exit, 0, stdinLogin.stderr);
