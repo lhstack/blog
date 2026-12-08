@@ -137,8 +137,8 @@ function go(item) {
         </div>
         <div class="footer-links">
           <a href="/rss.xml" type="application/rss+xml">RSS 订阅</a>
-          <a :href="site?.github || '#'" target="_blank" rel="noopener noreferrer">GitHub</a>
-          <a :href="`mailto:${site?.email || 'hello@example.com'}`">邮件</a>
+          <a v-if="site?.github" :href="site.github" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a v-if="site?.email" :href="`mailto:${encodeURIComponent(site.email).replace('%40', '@')}`">邮件</a>
         </div>
       </div>
     </footer>

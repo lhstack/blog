@@ -110,6 +110,13 @@ CREATE TABLE IF NOT EXISTS blog_site_identity (
     description TEXT NOT NULL
 );
 
+-- 公开联系方式独立存储，升级时无需修改已有站点资料表。
+CREATE TABLE IF NOT EXISTS blog_site_contact (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    github TEXT NOT NULL,
+    email TEXT NOT NULL
+);
+
 -- 关于页正文独立存储；未配置时不需要种子记录。
 CREATE TABLE IF NOT EXISTS blog_site_about (
     id       INTEGER PRIMARY KEY CHECK (id = 1),

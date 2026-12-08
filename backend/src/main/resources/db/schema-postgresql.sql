@@ -103,6 +103,12 @@ CREATE TABLE IF NOT EXISTS blog_site_identity (
     description TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS blog_site_contact (
+    id BIGINT PRIMARY KEY CHECK (id = 1),
+    github VARCHAR(2048) NOT NULL,
+    email VARCHAR(254) NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS blog_site_about (
     id BIGINT PRIMARY KEY CHECK (id = 1),
     markdown TEXT NOT NULL

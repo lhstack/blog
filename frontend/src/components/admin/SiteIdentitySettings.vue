@@ -6,9 +6,11 @@ import { adminApi } from '@/api'
 const fields = [
   { key: 'name', label: '站点名称', max: 40 },
   { key: 'title', label: '个人身份／副标题', max: 80 },
-  { key: 'description', label: '站点简介', max: 500 }
+  { key: 'description', label: '站点简介', max: 500 },
+  { key: 'github', label: 'GitHub 地址', max: 2048, placeholder: 'https://github.com/用户名' },
+  { key: 'email', label: '联系邮箱', max: 254, placeholder: 'you@example.com' }
 ]
-const form = reactive({ name: '', title: '', description: '' })
+const form = reactive(Object.fromEntries(fields.map(({ key }) => [key, ''])))
 const loading = ref(false)
 const ready = ref(false)
 const saving = ref(false)
@@ -35,12 +37,12 @@ onMounted(load)
 <template>
   <section class="glass settings-panel">
     <h3>站点资料</h3>
-    <p class="settings-hint">首页、关于页和订阅源共用同一套资料，留空恢复对应默认值。</p>
+    <p class="settings-hint">名称、副标题和简介留空时恢复默认值。GitHub 和联系邮箱会对访客公开，留空则隐藏对应入口。</p>
     <a-spin :spinning="loading">
       <a-form v-if="ready" :model="form" layout="vertical" class="settings-form" @finish="save">
         <a-form-item v-for="field in fields" :key="field.key" :label="field.label" :html-for="`site-${field.key}`">
           <a-textarea v-if="field.key === 'description'" :id="`site-${field.key}`" v-model:value="form[field.key]" :maxlength="field.max" :rows="3" show-count />
-          <a-input v-else :id="`site-${field.key}`" v-model:value="form[field.key]" :maxlength="field.max" />
+          <a-input v-else :id="`site-${field.key}`" v-model:value="form[field.key]" :maxlength="field.max" :placeholder="field.placeholder" />
         </a-form-item>
         <div class="settings-actions">
           <a-button type="primary" shape="round" html-type="submit" :loading="saving">保存站点资料</a-button>

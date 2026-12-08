@@ -42,7 +42,7 @@ onMounted(() => {
       </div>
       <div class="actions">
         <a-button type="primary" shape="round" @click="router.push('/articles')">浏览文章</a-button>
-        <a-button v-magnetic shape="round" :href="`mailto:${site?.email || 'hello@example.com'}`">
+        <a-button v-if="site?.email" v-magnetic shape="round" :href="`mailto:${encodeURIComponent(site.email).replace('%40', '@')}`">
           联系我
         </a-button>
       </div>

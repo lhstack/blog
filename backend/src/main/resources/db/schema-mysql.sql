@@ -107,6 +107,12 @@ CREATE TABLE IF NOT EXISTS blog_site_identity (
     description TEXT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE IF NOT EXISTS blog_site_contact (
+    id BIGINT PRIMARY KEY CHECK (id = 1),
+    github VARCHAR(2048) NOT NULL,
+    email VARCHAR(254) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE TABLE IF NOT EXISTS blog_site_about (
     id BIGINT PRIMARY KEY CHECK (id = 1),
     markdown MEDIUMTEXT NOT NULL

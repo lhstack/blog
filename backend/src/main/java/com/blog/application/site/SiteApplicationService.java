@@ -41,8 +41,6 @@ public class SiteApplicationService {
     private final CommentRepository commentRepository;
 
     private final SiteIdentityApplicationService identityService;
-    private final String email;
-    private final String github;
     private final int startYear;
 
     public SiteApplicationService(ArticleApplicationService articleService,
@@ -55,8 +53,6 @@ public class SiteApplicationService {
                                   ArticleRepository articleRepository,
                                   CommentRepository commentRepository,
                                   SiteIdentityApplicationService identityService,
-                                  @Value("${blog.site.email}") String email,
-                                  @Value("${blog.site.github}") String github,
                                   @Value("${blog.site.start-year}") int startYear) {
         this.articleService = articleService;
         this.categoryService = categoryService;
@@ -68,8 +64,6 @@ public class SiteApplicationService {
         this.articleRepository = articleRepository;
         this.commentRepository = commentRepository;
         this.identityService = identityService;
-        this.email = email;
-        this.github = github;
         this.startYear = startYear;
     }
 
@@ -77,7 +71,8 @@ public class SiteApplicationService {
     public SiteViews.SiteInfo siteInfo() {
         SiteSettingView setting = settingService.current();
         var identity = identityService.current();
-        return new SiteViews.SiteInfo(identity.name(), identity.title(), identity.description(), avatarService.current().avatar(), email, github, startYear,
+        return new SiteViews.SiteInfo(identity.name(), identity.title(), identity.description(), avatarService.current().avatar(),
+                identity.email(), identity.github(), startYear,
                 articleRepository.countByStatus(Article.Status.PUBLISHED),
                 articleRepository.totalViewCount(),
                 commentRepository.countByStatus(Comment.Status.APPROVED),

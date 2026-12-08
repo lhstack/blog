@@ -104,8 +104,6 @@ blog:
     title: 个人博客
     description: 记录工程实践与生活碎片。
     avatar: https://api.dicebear.com/9.x/notionists/svg?seed=yunjian
-    email: hello@yunjian.dev
-    github: https://github.com/
     start-year: 2021
     typewriter-zone: ${BLOG_TYPEWRITER_ZONE:Asia/Shanghai}
 
