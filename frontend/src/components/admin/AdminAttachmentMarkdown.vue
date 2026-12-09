@@ -6,7 +6,7 @@ import { renderMarkdown } from '@/utils/markdown'
 
 const props = defineProps({ content: String })
 const root = ref(null)
-const html = computed(() => renderMarkdown(props.content, true))
+const html = computed(() => renderMarkdown(props.content, { allowHtml: true, privateAttachments: true }))
 
 watch([html, root], ([, container], _, cleanup) => {
   if (!container) return

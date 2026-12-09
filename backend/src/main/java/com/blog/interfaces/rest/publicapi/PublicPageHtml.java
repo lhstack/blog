@@ -6,6 +6,8 @@ import org.commonmark.Extension;
 import org.commonmark.ext.gfm.tables.TablesExtension;
 import org.commonmark.parser.Parser;
 import org.commonmark.renderer.html.HtmlRenderer;
+import org.jsoup.Jsoup;
+import org.jsoup.safety.Safelist;
 import org.springframework.web.util.HtmlUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -19,8 +21,42 @@ final class PublicPageHtml {
     private static final String BODY = "<!-- blog:body -->";
     private static final List<Extension> MARKDOWN_EXTENSIONS = List.of(TablesExtension.create());
     private static final Parser MARKDOWN = Parser.builder().extensions(MARKDOWN_EXTENSIONS).build();
-    private static final HtmlRenderer RENDERER = HtmlRenderer.builder().extensions(MARKDOWN_EXTENSIONS)
-            .escapeHtml(true).sanitizeUrls(true).softbreak("<br>\n").build();
+    private static final HtmlRenderer RENDERER = renderer(false);
+    private static final HtmlRenderer ESCAPED_RENDERER = renderer(true);
+
+    private static HtmlRenderer renderer(boolean escapeHtml) {
+        return HtmlRenderer.builder().extensions(MARKDOWN_EXTENSIONS)
+                .escapeHtml(escapeHtml).sanitizeUrls(true).softbreak("<br>\n").build();
+    }
+    // Resolve relative URLs for protocol validation only; keep their original form in the output.
+    private static final String VALIDATION_BASE = "https://example.invalid/";
+    private static final Safelist ARTICLE_HTML = Safelist.relaxed()
+            .preserveRelativeLinks(true)
+            .addTags("address", "article", "aside", "audio", "b", "bdi", "bdo", "button", "caption", "cite",
+                    "col", "colgroup", "data", "dd", "del", "details", "dfn", "dialog", "div", "dl", "dt",
+                    "em", "figcaption", "figure", "footer", "header", "hgroup", "hr", "i", "img", "ins", "kbd",
+                    "main", "mark", "nav", "ol", "picture", "q", "rp", "rt", "ruby", "s", "samp", "section",
+                    "small", "source", "span", "strong", "sub", "summary", "sup", "table", "tbody", "td",
+                    "tfoot", "th", "thead", "time", "tr", "track", "u", "ul", "var", "video", "wbr")
+            .addAttributes(":all", "align", "class", "dir", "id", "lang", "title")
+            .addAttributes("img", "alt", "height", "loading", "src", "width")
+            .addAttributes("audio", "controls", "loop", "muted", "preload", "src")
+            .addAttributes("video", "controls", "height", "loop", "muted", "poster", "preload", "src", "width")
+            .addAttributes("source", "src", "type")
+            .addAttributes("track", "src", "kind", "label", "srclang")
+            .addAttributes("a", "href", "rel", "target")
+            .addAttributes("td", "colspan", "rowspan")
+            .addAttributes("th", "colspan", "rowspan", "scope")
+            .addAttributes("ol", "reversed", "start")
+            .addAttributes("li", "value")
+            .addProtocols("a", "href", "http", "https", "mailto")
+            .addProtocols("img", "src", "http", "https")
+            .addProtocols("audio", "src", "http", "https")
+            .addProtocols("video", "src", "http", "https")
+            .addProtocols("video", "poster", "http", "https")
+            .addProtocols("source", "src", "http", "https")
+            .addProtocols("track", "src", "http", "https")
+            .addEnforcedAttribute("a", "rel", "noopener noreferrer");
 
     private final String beforeHead;
     private final String betweenHeadAndBody;
@@ -62,7 +98,13 @@ final class PublicPageHtml {
     }
 
     static String markdown(String value) {
-        return value == null || value.isBlank() ? "" : RENDERER.render(MARKDOWN.parse(value));
+        return value == null || value.isBlank() ? "" : ESCAPED_RENDERER.render(MARKDOWN.parse(value));
+    }
+
+    static String articleMarkdown(String value) {
+        if (value == null || value.isBlank()) return "";
+        String html = RENDERER.render(MARKDOWN.parse(value));
+        return Jsoup.clean(html, VALIDATION_BASE, ARTICLE_HTML, new org.jsoup.nodes.Document.OutputSettings().prettyPrint(false));
     }
 
     static String escape(String value) {

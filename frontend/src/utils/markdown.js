@@ -1,9 +1,9 @@
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
+import DOMPurify from 'dompurify'
 import { attachmentKind } from './attachments'
 
-const md = new MarkdownIt({
-  html: false,
+const markdownOptions = {
   linkify: true,
   breaks: true,
   highlight(code, lang) {
@@ -16,6 +16,27 @@ const md = new MarkdownIt({
     }
     return `<pre class="hljs"><code>${md.utils.escapeHtml(code)}</code></pre>`
   }
+}
+const md = new MarkdownIt({ ...markdownOptions, html: true })
+const escapedMarkdown = new MarkdownIt(markdownOptions)
+
+// 与服务端首屏保留相同的文章排版元素。
+const articleHtml = {
+  ALLOWED_TAGS: 'a abbr address article aside audio b bdi bdo blockquote br caption cite code col colgroup dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd li main mark ol p picture pre q rp rt ruby s samp section small source span strong sub summary sup table tbody td tfoot th thead time tr track u ul var video wbr'.split(' '),
+  ALLOWED_ATTR: 'align alt cite class colspan controls datetime decoding dir download height href id kind label lang loading loop muted open poster preload rel reversed rowspan scope span src srclang start style target title type value width'.split(' '),
+  ALLOW_DATA_ATTR: false,
+  RETURN_DOM: true
+}
+const tableAlignment = /^text-align:\s*(left|center|right);?$/i
+const imageDataUrl = /^data:image\/(?:gif|jpeg|png|webp);base64,[a-z0-9+/]+={0,2}$/i
+
+DOMPurify.addHook('uponSanitizeAttribute', (node, attr) => {
+  if (attr.attrName === 'style') {
+    attr.keepAttr = (node.localName === 'th' || node.localName === 'td') && tableAlignment.test(attr.attrValue)
+  }
+  if (attr.attrName === 'src' && /^data:/i.test(attr.attrValue)) {
+    attr.keepAttr = node.localName === 'img' && imageDataUrl.test(attr.attrValue)
+  }
 })
 
 // 外链统一在新窗口打开，并加 rel 防止 tabnabbing
@@ -25,10 +46,6 @@ const defaultLinkOpen =
 
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = tokens[idx].attrGet('href') || ''
-  if (env.privateAttachments && attachmentKind(href)) {
-    tokens[idx].attrSet('data-attachment-link', href)
-    tokens[idx].attrSet('href', '#')
-  }
   if (/^https?:\/\//.test(href)) {
     tokens[idx].attrSet('target', '_blank')
     tokens[idx].attrSet('rel', 'noopener noreferrer')
@@ -43,7 +60,7 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const kind = attachmentKind(url)
   if (!kind || kind === 'download') return defaultImage(tokens, idx, options, env, self)
   const caption = md.utils.escapeHtml(self.renderInlineAsText(token.children, options, env))
-  const src = `${env.privateAttachments ? 'data-attachment-src' : 'src'}="${md.utils.escapeHtml(url)}"`
+  const src = `src="${md.utils.escapeHtml(url)}"`
   if (kind === 'image') return `<img class="attachment-media attachment-image" ${src} alt="${caption}" loading="lazy">`
   return `<${kind} class="attachment-media" ${src} controls preload="none" aria-label="${caption}"></${kind}>`
 }
@@ -82,9 +99,34 @@ md.renderer.rules.heading_open = (tokens, idx, options, env, self) => {
   return self.renderToken(tokens, idx, options)
 }
 
-export function renderMarkdown(source, privateAttachments = false) {
+export function renderMarkdown(source, { allowHtml = false, privateAttachments = false } = {}) {
   if (!source) return ''
-  return md.render(source, { privateAttachments })
+  const parser = allowHtml ? md : escapedMarkdown
+  const env = {}
+  const html = md.renderer.render(parser.parse(source, env), parser.options, env)
+  if (!allowHtml) return html
+
+  const body = DOMPurify.sanitize(html, articleHtml)
+  for (const link of body.querySelectorAll('a[href]')) {
+    const href = link.getAttribute('href')
+    if (link.target.toLowerCase() === '_blank' || /^https?:\/\//i.test(href)) {
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+    }
+    if (privateAttachments && attachmentKind(href)) {
+      link.dataset.attachmentLink = href
+      link.setAttribute('href', '#')
+    }
+  }
+  if (privateAttachments) {
+    for (const media of body.querySelectorAll('img[src], audio[src], video[src]')) {
+      const src = media.getAttribute('src')
+      if (!attachmentKind(src)) continue
+      media.dataset.attachmentSrc = src
+      media.removeAttribute('src')
+    }
+  }
+  return body.innerHTML
 }
 
 /** 生成目录：把 h2/h3 抽出来，供文章页侧边导航使用。 */

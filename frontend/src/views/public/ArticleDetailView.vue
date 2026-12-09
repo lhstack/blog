@@ -26,7 +26,7 @@ const progress = ref(0)
 const submitting = ref(false)
 const form = ref({ author: '', email: '', website: '', content: '' })
 
-const html = computed(() => renderMarkdown(article.value?.content))
+const html = computed(() => renderMarkdown(article.value?.content, { allowHtml: true }))
 const headings = computed(() => extractHeadings(article.value?.content))
 const activeHeading = ref('')
 

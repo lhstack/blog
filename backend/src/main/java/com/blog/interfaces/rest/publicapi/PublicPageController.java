@@ -106,7 +106,7 @@ public class PublicPageController {
                 info.name(), "article", image, articleSchema(article, canonical, image, description, info.name()));
         String cover = image == null ? "" : "<img src=\"" + escape(image) + "\" alt=\"" + escape(article.title()) + "\">\n";
         return page(meta, "<article><h1>" + escape(article.title()) + "</h1>\n" + cover
-                + "<div class=\"markdown-body\">" + PublicPageHtml.markdown(article.content()) + "</div></article>");
+                + "<div class=\"markdown-body\">" + PublicPageHtml.articleMarkdown(article.content()) + "</div></article>");
     }
 
     private ResponseEntity<String> page(PublicPageHtml.Metadata meta, String content) throws JsonProcessingException {
