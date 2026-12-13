@@ -39,7 +39,7 @@ function flags(operation: Operation) {
 }
 
 function usage(name: string, operation: Operation) {
-  const positional = operation.path.match(/:(id|filename)/)?.[1];
+  const positional = operation.path.match(/:(id|filename|token)/)?.[1];
   const options = flags(operation).map(key => `--${key}${['yes', 'password-stdin'].includes(key) ? '' : ' <value>'}`);
   return `blog ${name}${positional ? ` <${positional}>` : ''}${options.length ? `  ${options.join('  ')}` : ''}`;
 }
@@ -119,7 +119,7 @@ async function payload(operation: Operation, options: Options): Promise<Json | F
 }
 
 function requestUrl(site: URL, operation: Operation, positionals: string[], options: Options) {
-  const slot = operation.path.match(/:(id|filename)/)?.[1];
+  const slot = operation.path.match(/:(id|filename|token)/)?.[1];
   if (positionals.length !== (slot ? 1 : 0)) throw new CliError(slot ? `Expected one <${slot}> argument` : 'Unexpected positional argument');
   const value = positionals[0];
   if (slot && (!value || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value))) throw new CliError(`Invalid ${slot}`);
@@ -131,6 +131,7 @@ function requestUrl(site: URL, operation: Operation, positionals: string[], opti
     if (key === 'pinned' && value !== 'true' && value !== 'false') throw new CliError('--pinned must be true or false');
     url.searchParams.set(key.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()), value);
   }
+  if (operation.confirmationParam && options.yes) url.searchParams.set(operation.confirmationParam, 'true');
   return url;
 }
 

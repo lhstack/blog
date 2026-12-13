@@ -17,9 +17,11 @@ import com.blog.domain.common.DateRange;
 import com.blog.domain.common.PageResult;
 import com.blog.domain.tag.Tag;
 import com.blog.domain.tag.TagRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -33,23 +35,28 @@ import java.util.stream.Collectors;
  */
 @Service
 public class ArticleApplicationService {
+    private static final java.security.SecureRandom PREVIEW_RANDOM = new java.security.SecureRandom();
+    private static final int VERSION_LIMIT = 100;
 
     private final ArticleRepository articleRepository;
     private final CategoryRepository categoryRepository;
     private final TagRepository tagRepository;
     private final CommentRepository commentRepository;
     private final AttachmentRepository attachments;
+    private final JdbcTemplate jdbc;
 
     public ArticleApplicationService(ArticleRepository articleRepository,
                                      CategoryRepository categoryRepository,
                                      TagRepository tagRepository,
                                      CommentRepository commentRepository,
-                                     AttachmentRepository attachments) {
+                                     AttachmentRepository attachments,
+                                     JdbcTemplate jdbc) {
         this.articleRepository = articleRepository;
         this.categoryRepository = categoryRepository;
         this.tagRepository = tagRepository;
         this.commentRepository = commentRepository;
         this.attachments = attachments;
+        this.jdbc = jdbc;
     }
 
     @Transactional(readOnly = true)
@@ -72,7 +79,18 @@ public class ArticleApplicationService {
 
     private PageResult<ArticleCard> search(ArticleQuery rawQuery) {
         ArticleQuery query = rawQuery.normalized();
-        PageResult<Article> page = articleRepository.search(query);
+        return cards(articleRepository.search(query));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<ArticleCard> searchPublishedByMonth(int year, int month, int page, int size) {
+        if (year < 1 || year > 9998 || month < 1 || month > 12) {
+            throw DomainException.invalid("归档年月不正确");
+        }
+        return cards(articleRepository.searchPublishedByMonth(year, month, page, size));
+    }
+
+    private PageResult<ArticleCard> cards(PageResult<Article> page) {
         Map<Long, List<Tag>> tagsByArticle = resolveTags(page.items());
         Map<Long, String> categoryNames = resolveCategoryNames(page.items());
         Map<Long, Long> commentCounts = commentRepository.countApprovedByArticleIds(
@@ -96,7 +114,49 @@ public class ArticleApplicationService {
         return toDetail(article);
     }
 
-    /** 服务端首屏读取，不计入阅读量，也不加载交互所需的评论和导航。 */
+    @Transactional
+    public PreviewLink createPreviewLink(Long id) {
+        requireArticle(id);
+        byte[] random = new byte[32];
+        PREVIEW_RANDOM.nextBytes(random);
+        String token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        java.time.LocalDateTime expiresAt = java.time.LocalDateTime.now().plusDays(7);
+        String expiry = expiresAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        jdbc.update("DELETE FROM blog_article_preview WHERE expires_at <= ?", java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        jdbc.update("INSERT INTO blog_article_preview(token, article_id, expires_at) VALUES(?,?,?)",
+                token, id, expiry);
+        return new PreviewLink(token, expiresAt);
+    }
+
+    @Transactional(readOnly = true)
+    public ArticleDetail previewByToken(String token) {
+        String now = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        Long articleId = jdbc.query("SELECT article_id FROM blog_article_preview WHERE token = ? AND expires_at > ?",
+                rs -> rs.next() ? rs.getLong(1) : null, token, now);
+        if (articleId == null) throw DomainException.notFound("预览链接不存在或已过期");
+        return adminDetail(articleId);
+    }
+
+    public record PreviewLink(String token, java.time.LocalDateTime expiresAt) {}
+
+    @Transactional(readOnly = true)
+    public List<ArticleVersion> versions(Long id) {
+        requireArticle(id);
+        return jdbc.query("SELECT id, created_at FROM blog_article_version WHERE article_id = ? ORDER BY id DESC",
+                (rs, row) -> new ArticleVersion(rs.getLong("id"), rs.getString("created_at")), id);
+    }
+
+    @Transactional(readOnly = true)
+    public ArticleCommand version(Long id, Long versionId) {
+        return jdbc.query("SELECT title, summary, content, cover FROM blog_article_version WHERE id = ? AND article_id = ?",
+                rs -> rs.next() ? new ArticleCommand(rs.getString("title"), rs.getString("summary"),
+                        rs.getString("content"), rs.getString("cover"), null, List.of(), null) : null,
+                versionId, id);
+    }
+
+    public record ArticleVersion(Long id, String createdAt) {}
+
     @Transactional(readOnly = true)
     public ArticleViews.PublicPage publishedPage(Long id) {
         Article article = requirePublishedArticle(id);
@@ -137,32 +197,48 @@ public class ArticleApplicationService {
     }
 
     @Transactional
-    public ArticleDetail update(Long id, ArticleCommand command) {
-        Article article = requireArticle(id);
+    public ArticleDetail update(Long id, ArticleCommand command, Long expectedVersion, String expectedUpdatedAt) {
+        Article article = requireMutableArticle(id);
+        if (expectedVersion != null ? expectedVersion != article.lockVersion()
+                : expectedUpdatedAt != null && !expectedUpdatedAt.replace('T', ' ').equals(
+                com.blog.infrastructure.persistence.typehandler.LocalDateTimeTypeHandler.format(article.updatedAt()))) {
+            throw DomainException.conflict("文章已被其他操作修改，请刷新并合并后再保存");
+        }
         article.revise(command.title(), command.summary(), command.content(), command.cover(),
                 command.categoryId(), command.tagIds());
-        Article saved = articleRepository.save(article);
-        attachments.replaceArticleReferences(saved.id(), article.cover(), article.content());
-        if (command.pinned() != null && command.pinned() != saved.pinned() && saved.isPublished()) {
-            saved.pin(command.pinned());
-            saved = articleRepository.save(saved);
+        if (command.pinned() != null && command.pinned() != article.pinned() && article.isPublished()) {
+            article.pin(command.pinned());
         }
+        articleRepository.snapshotRevision(id, LocalDateTime.now(), VERSION_LIMIT);
+        Article saved = articleRepository.save(article);
+        attachments.replaceArticleReferences(saved.id(), saved.cover(), saved.content());
         return toDetail(saved);
     }
 
     @Transactional
     public ArticleDetail publish(Long id, boolean pinned) {
-        Article article = requireArticle(id);
+        Article article = requireMutableArticle(id);
         article.publish();
-        if (pinned) {
-            article.pin(true);
-        }
+        if (pinned) article.pin(true);
+        articleRepository.clearSchedule(id);
         return toDetail(articleRepository.save(article));
     }
 
     @Transactional
+    public void publishScheduled(Long id, LocalDateTime cutoff) {
+        var article = articleRepository.findForMutation(id).filter(candidate -> !candidate.isPublished()).orElse(null);
+        if (article == null || !articleRepository.clearDueSchedule(id, cutoff)) return;
+        article.publish();
+        articleRepository.save(article);
+    }
+
+    private Article requireMutableArticle(Long id) {
+        return articleRepository.findForMutation(id).orElseThrow(() -> DomainException.notFound("文章不存在"));
+    }
+
+    @Transactional
     public ArticleDetail withdraw(Long id) {
-        Article article = requireArticle(id);
+        Article article = requireMutableArticle(id);
         // 撤回同时会取消置顶（草稿不应处于置顶状态）
         article.withdraw();
         return toDetail(articleRepository.save(article));
@@ -170,14 +246,17 @@ public class ArticleApplicationService {
 
     @Transactional
     public ArticleDetail pin(Long id, boolean pinned) {
-        Article article = requireArticle(id);
+        Article article = requireMutableArticle(id);
         article.pin(pinned);
         return toDetail(articleRepository.save(article));
     }
 
     @Transactional
     public void delete(Long id) {
-        requireArticle(id);
+        requireMutableArticle(id);
+        jdbc.update("DELETE FROM blog_article_version WHERE article_id = ?", id);
+        articleRepository.deleteOperations(id);
+        jdbc.update("DELETE FROM blog_article_preview WHERE article_id = ?", id);
         articleRepository.deleteById(id);
     }
 
@@ -257,6 +336,7 @@ public class ArticleApplicationService {
                 article.publishedAt(),
                 article.createdAt(),
                 article.updatedAt(),
+                article.lockVersion(),
                 previous,
                 next,
                 related);

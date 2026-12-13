@@ -56,6 +56,7 @@ public class PersistenceConfig {
     private static void configureSqlite(HikariDataSource source, String dataDir) throws IOException {
         Path dir = Path.of(dataDir).toAbsolutePath().normalize();
         Files.createDirectories(dir);
+        com.blog.infrastructure.storage.SqliteRestoreArchive.activatePending(dir);
         source.setJdbcUrl("jdbc:sqlite:" + dir.resolve("blog.db"));
         source.setConnectionInitSql("PRAGMA foreign_keys = ON");
         source.addDataSourceProperty("journal_mode", "WAL");

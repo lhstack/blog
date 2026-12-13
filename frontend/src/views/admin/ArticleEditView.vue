@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
 import { adminApi } from '@/api'
@@ -15,6 +15,10 @@ const router = useRouter()
 const isEdit = computed(() => Boolean(route.params.id))
 const loading = ref(false)
 const saving = ref(false)
+const autosaveState = ref('已保存')
+const expectedVersion = ref(null)
+const hasConflict = ref(false)
+let autosaveTimer
 const previewMode = ref('edit')
 const recentUploads = ref([])
 const attachmentPreview = ref(null)
@@ -24,6 +28,11 @@ const uploadingAttachments = ref(false)
 const editorArea = ref(null)
 const categories = ref([])
 const tags = ref([])
+const versions = ref([])
+const historyOpen = ref(false)
+const scheduledAt = ref(null)
+const series = ref('')
+const seriesOrder = ref(null)
 
 const form = reactive({
   title: '',
@@ -37,6 +46,44 @@ const form = reactive({
 
 const snapshot = ref('')
 const dirty = computed(() => JSON.stringify(form) !== snapshot.value)
+
+async function saveOperations() {
+  try {
+    await adminApi.saveArticleOperations(route.params.id, {
+      scheduledAt: scheduledAt.value || null,
+      series: series.value || null,
+      seriesOrder: seriesOrder.value
+    })
+    message.success('文章运营设置已保存')
+  } catch { /* HTTP 层已提示 */ }
+}
+
+async function createPreviewLink() {
+  const saved = await save(false, true)
+  if (!saved) return
+  const result = await adminApi.createArticlePreviewLink(saved.id)
+  const url = `${window.location.origin}/articles/${saved.id}?preview=${encodeURIComponent(result.token)}`
+  await navigator.clipboard.writeText(url)
+  message.success('七天有效的预览链接已复制')
+}
+
+async function openHistory() {
+  if (!isEdit.value) return
+  versions.value = await adminApi.articleVersions(route.params.id)
+  historyOpen.value = true
+}
+
+async function restoreVersion(id) {
+  const version = await adminApi.articleVersion(route.params.id, id)
+  Object.assign(form, {
+    title: version.title,
+    summary: version.summary || '',
+    content: version.content,
+    cover: version.cover || ''
+  })
+  historyOpen.value = false
+  autosaveState.value = '已恢复版本内容；保存后生效'
+}
 
 async function insertAttachments(files, textarea = editorArea.value?.querySelector('textarea')) {
   if (!files.length || !textarea || uploadingAttachments.value || saving.value) return
@@ -99,6 +146,7 @@ function takeSnapshot() {
 async function load() {
   loading.value = true
   loadFailed.value = false
+  hasConflict.value = false
   previewMode.value = 'edit'
   recentUploads.value = []
   try {
@@ -108,6 +156,11 @@ async function load() {
 
     if (isEdit.value) {
       const detail = await adminApi.article(route.params.id)
+      expectedVersion.value = detail.lockVersion
+      const operations = await adminApi.articleOperations(route.params.id)
+      scheduledAt.value = operations.scheduledAt?.replace(' ', 'T') || null
+      series.value = operations.series || ''
+      seriesOrder.value = operations.seriesOrder ?? null
       Object.assign(form, {
         title: detail.title,
         summary: detail.summary || '',
@@ -118,6 +171,10 @@ async function load() {
         pinned: detail.pinned
       })
     } else {
+      scheduledAt.value = null
+      series.value = ''
+      seriesOrder.value = null
+      expectedVersion.value = null
       Object.assign(form, { title: '', summary: '', content: '', cover: '', categoryId: undefined, tagIds: [], pinned: false })
     }
     takeSnapshot()
@@ -128,7 +185,7 @@ async function load() {
   }
 }
 
-async function save(publishAfter = false) {
+async function save(publishAfter = false, background = false) {
   if (uploadingAttachments.value || saving.value) return
   if (!form.title?.trim()) {
     message.warning('标题不能为空')
@@ -138,6 +195,7 @@ async function save(publishAfter = false) {
     message.warning('正文不能为空')
     return
   }
+  const submittedSnapshot = JSON.stringify(form)
   saving.value = true
   try {
     const payload = {
@@ -147,23 +205,39 @@ async function save(publishAfter = false) {
       cover: form.cover?.trim() || null,
       categoryId: form.categoryId ?? null,
       tagIds: form.tagIds,
-      pinned: form.pinned
+      pinned: form.pinned,
+      expectedVersion: expectedVersion.value
     }
     let saved
     if (isEdit.value) {
       saved = await adminApi.updateArticle(route.params.id, payload)
     } else {
       saved = await adminApi.createArticle(payload)
+      await router.replace(`/admin/articles/${saved.id}/edit`)
     }
 
-    if (publishAfter) {
-      await adminApi.publishArticle(saved.id, form.pinned)
-      message.success('已保存并发布')
-    } else {
-      message.success('已保存')
+    expectedVersion.value = saved.lockVersion
+    snapshot.value = submittedSnapshot
+    hasConflict.value = false
+    autosaveState.value = dirty.value ? '有新修改尚未保存' : '已保存'
+    if (!publishAfter) {
+      if (!background) {
+        message.success('已保存')
+        router.push('/admin/articles')
+      }
+      return saved
     }
-    takeSnapshot()
+    await adminApi.publishArticle(saved.id, form.pinned)
+    message.success('已保存并发布')
     router.push('/admin/articles')
+    return saved
+  } catch (error) {
+    if (error.response?.status === 409) {
+      hasConflict.value = true
+      autosaveState.value = '检测到其他版本，请复制当前内容并刷新比较'
+      message.error(autosaveState.value)
+    }
+    throw error
   } finally {
     saving.value = false
   }
@@ -180,7 +254,18 @@ watch(() => route.params.id, () => {
   load()
 })
 
-onMounted(load)
+onMounted(() => {
+  load()
+  autosaveTimer = window.setInterval(() => {
+    if (dirty.value && !hasConflict.value && !loading.value && !loadFailed.value && !saving.value && !uploadingAttachments.value && form.title.trim() && form.content.trim()) {
+      autosaveState.value = '正在自动保存…'
+      save(false, true).catch(() => {
+        if (!hasConflict.value) autosaveState.value = '自动保存失败'
+      })
+    }
+  }, 10_000)
+})
+onBeforeUnmount(() => window.clearInterval(autosaveTimer))
 </script>
 
 <template>
@@ -242,8 +327,11 @@ onMounted(load)
           <AdminAttachmentMarkdown v-else class="preview-area" :content="form.content" />
 
           <div class="editor-foot">
+            <span class="muted" role="status" aria-live="polite">{{ autosaveState }}</span>
             <span class="muted">{{ form.content.length }} 字符</span>
             <div class="foot-actions">
+              <a-button :disabled="uploadingAttachments" @click="createPreviewLink">复制预览链接</a-button>
+              <a-button @click="openHistory">版本历史</a-button>
               <a-button @click="router.push('/admin/articles')">取消</a-button>
               <a-button v-magnetic :disabled="uploadingAttachments" :loading="saving" @click="save(false)">保存</a-button>
               <a-button v-magnetic type="primary" :disabled="uploadingAttachments" :loading="saving" @click="save(true)">
@@ -257,6 +345,13 @@ onMounted(load)
           <h3>文章设置</h3>
 
           <a-form layout="vertical">
+            <a-form-item label="定时发布时间（站点时区）">
+              <a-date-picker v-model:value="scheduledAt" show-time value-format="YYYY-MM-DDTHH:mm:ss" allow-clear />
+            </a-form-item>
+            <a-form-item label="文章系列"><a-input v-model:value="series" maxlength="120" /></a-form-item>
+            <a-form-item label="系列顺序"><a-input-number v-model:value="seriesOrder" :min="0" /></a-form-item>
+            <a-button block :disabled="!isEdit" @click="saveOperations">保存运营设置</a-button>
+
             <a-form-item label="分类">
               <a-select
                 v-model:value="form.categoryId"
@@ -303,6 +398,16 @@ onMounted(load)
         </aside>
       </div>
     </template>
+    <a-modal v-model:open="historyOpen" title="文章版本历史" :footer="null">
+      <a-list :data-source="versions" item-layout="horizontal">
+        <template #renderItem="{ item }">
+          <a-list-item>
+            <span>{{ item.createdAt }}</span>
+            <a-button type="link" @click="restoreVersion(item.id)">恢复此版本到编辑器</a-button>
+          </a-list-item>
+        </template>
+      </a-list>
+    </a-modal>
     <a-modal :open="!!attachmentPreview" :title="attachmentPreview?.name" :footer="null" @cancel="attachmentPreview = null">
       <AdminAttachmentPreview v-if="attachmentPreview" :url="attachmentPreview.url" :name="attachmentPreview.name" />
     </a-modal>

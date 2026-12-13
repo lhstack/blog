@@ -2,15 +2,19 @@ package com.blog.infrastructure.persistence.article;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.blog.domain.article.Article;
 import com.blog.domain.article.ArticleArchive;
 import com.blog.domain.article.ArticleFeedEntry;
+import com.blog.domain.article.ArticleOperations;
 import com.blog.domain.article.ArticleQuery;
 import com.blog.domain.article.ArticleRepository;
+import com.blog.domain.common.DomainException;
 import com.blog.domain.common.PageResult;
 import com.blog.infrastructure.persistence.mapper.ArticleBaseMapper;
+import com.blog.infrastructure.persistence.mapper.ArticleEditorialMapper;
 import com.blog.infrastructure.persistence.mapper.ArticleMapper;
 import com.blog.infrastructure.persistence.mapper.ArticleTagMapper;
 import com.blog.infrastructure.persistence.po.ArticlePo;
@@ -18,6 +22,7 @@ import com.blog.infrastructure.persistence.po.ArticleTagPo;
 import com.blog.infrastructure.persistence.typehandler.LocalDateTimeTypeHandler;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,13 +43,22 @@ public class ArticleRepositoryImpl implements ArticleRepository {
     private final ArticleBaseMapper baseMapper;
     private final ArticleMapper articleMapper;
     private final ArticleTagMapper articleTagMapper;
+    private final ArticleEditorialMapper editorial;
 
     public ArticleRepositoryImpl(ArticleBaseMapper baseMapper,
                                  ArticleMapper articleMapper,
-                                 ArticleTagMapper articleTagMapper) {
+                                 ArticleTagMapper articleTagMapper,
+                                 ArticleEditorialMapper editorial) {
         this.baseMapper = baseMapper;
         this.articleMapper = articleMapper;
         this.articleTagMapper = articleTagMapper;
+        this.editorial = editorial;
+    }
+
+    @Override
+    public Optional<Article> findForMutation(Long id) {
+        editorial.lockArticle(id);
+        return findById(id);
     }
 
     @Override
@@ -78,6 +92,25 @@ public class ArticleRepositoryImpl implements ArticleRepository {
                 .map(po -> toDomain(po, tags.getOrDefault(po.getId(), Set.of())))
                 .toList();
         return PageResult.of(items, page.getTotal(), query.page(), query.size());
+    }
+
+    @Override
+    public PageResult<Article> searchPublishedByMonth(int year, int month, int pageNumber, int pageSize) {
+        var monthStart = java.time.YearMonth.of(year, month).atDay(1).toString();
+        var monthEnd = java.time.YearMonth.of(year, month).plusMonths(1).atDay(1).toString();
+        int page = Math.max(pageNumber, 1);
+        int size = Math.min(Math.max(pageSize, 1), 100);
+        QueryWrapper<ArticlePo> wrapper = new QueryWrapper<>();
+        wrapper.eq("status", Article.Status.PUBLISHED.name())
+                .ge("published_at", monthStart)
+                .lt("published_at", monthEnd)
+                .orderByDesc("published_at").orderByDesc("id");
+        IPage<ArticlePo> result = baseMapper.selectPage(Page.of(page, size), wrapper);
+        List<Long> ids = result.getRecords().stream().map(ArticlePo::getId).toList();
+        Map<Long, Set<Long>> tags = tagsOf(ids);
+        return PageResult.of(result.getRecords().stream()
+                .map(po -> toDomain(po, tags.getOrDefault(po.getId(), Set.of()))).toList(),
+                result.getTotal(), page, size);
     }
 
     @Override
@@ -135,7 +168,11 @@ public class ArticleRepositoryImpl implements ArticleRepository {
         if (po.getId() == null) {
             baseMapper.insert(po);
         } else {
-            baseMapper.updateById(po);
+            po.setLockVersion(article.lockVersion() + 1);
+            int updated = baseMapper.update(po, Wrappers.<ArticlePo>lambdaUpdate()
+                    .eq(ArticlePo::getId, po.getId())
+                    .eq(ArticlePo::getLockVersion, article.lockVersion()));
+            if (updated != 1) throw DomainException.conflict("文章已被其他操作修改，请刷新并合并后再保存");
         }
         replaceTags(po.getId(), article.tagIds());
         return toDomain(po, article.tagIds());
@@ -146,6 +183,45 @@ public class ArticleRepositoryImpl implements ArticleRepository {
         for (Long tagId : tagIds) {
             articleTagMapper.link(articleId, tagId);
         }
+    }
+
+    @Override
+    public void snapshotRevision(Long id, LocalDateTime now, int retention) {
+        editorial.snapshotRevision(id, LocalDateTimeTypeHandler.format(now));
+        Long cutoff = editorial.findFirstExpiredRevision(id, retention);
+        if (cutoff != null) editorial.deleteOldRevisions(id, cutoff);
+    }
+
+    @Override
+    public ArticleOperations findOperations(Long id) {
+        var operations = editorial.findOperations(id);
+        return operations == null ? ArticleOperations.EMPTY : operations;
+    }
+
+    @Override
+    public void replaceOperations(Long id, ArticleOperations operations) {
+        editorial.deleteOperations(id);
+        editorial.insertOperations(id, operations);
+    }
+
+    @Override
+    public List<Long> findDueIds(LocalDateTime cutoff, int limit) {
+        return editorial.findDueIds(LocalDateTimeTypeHandler.format(cutoff), limit);
+    }
+
+    @Override
+    public boolean clearDueSchedule(Long id, LocalDateTime cutoff) {
+        return editorial.clearDueSchedule(id, LocalDateTimeTypeHandler.format(cutoff)) == 1;
+    }
+
+    @Override
+    public void clearSchedule(Long id) {
+        editorial.clearSchedule(id);
+    }
+
+    @Override
+    public void deleteOperations(Long id) {
+        editorial.deleteOperations(id);
     }
 
     @Override
@@ -247,12 +323,14 @@ public class ArticleRepositoryImpl implements ArticleRepository {
                 po.getViewCount() == null ? 0L : po.getViewCount(),
                 po.getCreatedAt(),
                 po.getUpdatedAt(),
-                po.getPublishedAt());
+                po.getPublishedAt(),
+                po.getLockVersion() == null ? 0L : po.getLockVersion());
     }
 
     private ArticlePo toPo(Article article) {
         ArticlePo po = new ArticlePo();
         po.setId(article.id());
+        po.setLockVersion(article.lockVersion());
         po.setTitle(article.title());
         po.setSummary(article.summary());
         po.setContent(article.content());

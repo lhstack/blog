@@ -7,6 +7,9 @@ const archives = ref([])
 const articles = ref([])
 const loading = ref(true)
 const activeMonth = ref('')
+const archivePage = ref(1)
+const archiveTotal = ref(0)
+const pageSize = 50
 
 const grouped = computed(() => {
   const map = new Map()
@@ -24,31 +27,34 @@ const grouped = computed(() => {
 async function load() {
   loading.value = true
   try {
-    const pageSize = 100
-    const [archiveList, firstPage] = await Promise.all([
-      publicApi.archives(),
-      publicApi.articles({ page: 1, size: pageSize, sort: 'latest' })
-    ])
-    // 归档页声称“全部文章”，后端单页上限 100，因此需要翻页取全。
-    const all = [...(firstPage.items || [])]
-    const totalPages = Math.ceil((firstPage.total || 0) / pageSize)
-    for (let page = 2; page <= totalPages; page++) {
-      const next = await publicApi.articles({ page, size: pageSize, sort: 'latest' })
-      all.push(...(next.items || []))
-    }
-    archives.value = archiveList
-    articles.value = all
+    archives.value = await publicApi.archives()
+    const first = archives.value[0]
+    if (first) await loadMonth(first.year, first.month, 1)
   } finally {
     loading.value = false
   }
 }
 
-function scrollTo(key) {
-  activeMonth.value = key
-  const el = document.getElementById(`archive-${key}`)
-  if (el) {
-    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 96, behavior: 'smooth' })
+async function loadMonth(year, month, page = 1) {
+  loading.value = true
+  activeMonth.value = `${year}-${String(month).padStart(2, '0')}`
+  archivePage.value = page
+  try {
+    const result = await publicApi.archiveMonth(year, month, { page, size: pageSize })
+    articles.value = result.items || []
+    archiveTotal.value = result.total || 0
+  } finally {
+    loading.value = false
   }
+}
+
+function selectMonth(item) {
+  return loadMonth(item.year, item.month, 1)
+}
+
+function changePage(page) {
+  const [year, month] = activeMonth.value.split('-').map(Number)
+  return loadMonth(year, month, page)
 }
 
 onMounted(load)
@@ -58,7 +64,7 @@ onMounted(load)
   <div class="page-shell archive-page">
     <header class="rise-in">
       <h1>归档</h1>
-      <p class="muted">按时间顺序排列的全部已发布文章，共 {{ articles.length }} 篇</p>
+      <p class="muted">按月查看已发布文章，共 {{ archives.reduce((sum, item) => sum + item.count, 0) }} 篇</p>
     </header>
 
     <a-skeleton v-if="loading" active :paragraph="{ rows: 10 }" style="margin-top: 28px" />
@@ -70,8 +76,8 @@ onMounted(load)
           <li
             v-for="item in archives"
             :key="`${item.year}-${item.month}`"
-            :class="{ 'is-active': activeMonth === `${item.year}-${item.month}` }"
-            @click="scrollTo(`${item.year}-${item.month}`)"
+            :class="{ 'is-active': activeMonth === `${item.year}-${String(item.month).padStart(2, '0')}` }"
+            @click="selectMonth(item)"
           >
             <span>{{ formatMonth(item.year, item.month) }}</span>
             <em>{{ item.count }}</em>
@@ -90,7 +96,7 @@ onMounted(load)
           <h2 class="month-title">
             <span class="dot" />
             {{ formatMonth(group.year, group.month) }}
-            <a-tag color="blue">{{ group.items.length }} 篇</a-tag>
+            <a-tag color="blue">{{ archiveTotal }} 篇</a-tag>
           </h2>
           <ul>
             <li v-for="article in group.items" :key="article.id">
@@ -100,7 +106,9 @@ onMounted(load)
             </li>
           </ul>
         </section>
-        <a-empty v-if="!grouped.length" description="还没有已发布的文章" />
+        <a-pagination v-if="archiveTotal > pageSize" :current="archivePage" :total="archiveTotal"
+          :page-size="pageSize" :show-size-changer="false" @change="changePage" />
+        <a-empty v-if="!grouped.length && activeMonth" description="该月没有文章" />
       </div>
     </div>
   </div>

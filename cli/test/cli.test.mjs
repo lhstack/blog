@@ -38,6 +38,8 @@ test('CLI sends typed requests, protects credentials and confirms mutations', as
       return;
     }
     if (req.url === '/api/public/music/abc') return res.writeHead(200, { 'Content-Type': 'audio/flac' }).end('fLaC');
+    if (req.url === '/api/admin/diagnostics') return req.headers['blog-token'] === token
+      ? json({ database: 'UP', databaseType: 'sqlite' }) : json({ message: 'Unauthorized' }, 401);
     if (req.url === '/api/admin/dashboard') return res.writeHead(302, { Location: '/not-followed' }).end();
     if (req.url === '/api/admin/profile/logout') return json({ code: 200 });
     return json({ id: 42, status: 'DRAFT' });
@@ -78,6 +80,11 @@ test('CLI sends typed requests, protects credentials and confirms mutations', as
   assert.equal((await cli(['public', 'articles', '--category-id', '2'])).exit, 0);
   assert.equal(requests.at(-1).url, '/api/public/articles?categoryId=2');
   assert.equal(requests.at(-1).token, undefined);
+  const diagnostics = await cli(['diagnostics']);
+  assert.equal(diagnostics.exit, 0, diagnostics.stderr);
+  assert.deepEqual(JSON.parse(diagnostics.stdout), { database: 'UP', databaseType: 'sqlite' });
+  assert.equal(requests.at(-1).url, '/api/admin/diagnostics');
+  assert.equal(requests.at(-1).token, token);
   const blocked = await cli(['dashboard']);
   assert.equal(blocked.exit, 1);
   assert.equal(JSON.parse(blocked.stderr).status, 302);
@@ -88,6 +95,26 @@ test('CLI sends typed requests, protects credentials and confirms mutations', as
   assert.equal((await cli(['public', 'music', 'abc', '--out', download])).exit, 0);
   assert.equal((await cli(['public', 'music', 'abc', '--out', download])).exit, 1);
   assert.equal(await readFile(download, 'utf8'), 'fLaC');
+  const backupPath = join(dir, 'backup.zip');
+  assert.equal((await cli(['backup', 'create', '--out', backupPath])).exit, 1);
+  const backup = await cli(['backup', 'create', '--out', backupPath, '--yes']);
+  assert.equal(backup.exit, 0, backup.stderr);
+  assert.equal(requests.at(-1).url, '/api/admin/backups?confirm=true');
+  const restorePath = join(dir, 'backup-input.zip');
+  await writeFile(restorePath, 'backup-package');
+  const beforeRestore = requests.length;
+  assert.equal((await cli(['backup', 'restore', '--file', restorePath])).exit, 1);
+  assert.equal(requests.length, beforeRestore);
+  const restore = await cli(['backup', 'restore', '--file', restorePath, '--yes']);
+  assert.equal(restore.exit, 0, restore.stderr);
+  assert.equal(requests.at(-1).url, '/api/admin/backups/restore?confirm=true');
+  const beforeRules = requests.length;
+  assert.equal((await cli(['comment', 'rules-disable'])).exit, 1);
+  assert.equal(requests.length, beforeRules);
+  assert.equal((await cli(['comment', 'rules-disable', '--yes'])).exit, 0);
+  assert.equal(requests.at(-1).url, '/api/admin/comments/keyword-rules/disable');
+  assert.equal((await cli(['public', 'preview', 'abc_def-123'])).exit, 0);
+  assert.equal(requests.at(-1).url, '/api/public/preview/abc_def-123');
   assert.equal((await cli(['auth', 'logout'])).exit, 0);
   await assert.rejects(stat(join(sessionDir, session)), { code: 'ENOENT' });
 });

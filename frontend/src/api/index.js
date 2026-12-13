@@ -14,10 +14,12 @@ export const publicApi = {
   home: (config) => http.get('/public/home', config),
   articles: (params) => http.get('/public/articles', { params }),
   article: (id) => http.get(`/public/articles/${id}`),
+  previewArticle: (token) => http.get(`/public/preview/${encodeURIComponent(token)}`),
   archives: () => http.get('/public/archives'),
+  archiveMonth: (year, month, params) => http.get(`/public/archives/${year}/${month}`, { params }),
   categories: () => http.get('/public/categories'),
   tags: () => http.get('/public/tags'),
-  comments: (id) => http.get(`/public/articles/${id}/comments`),
+  comments: (id, params) => http.get(`/public/articles/${id}/comments`, { params }),
   submitComment: (id, payload) => http.post(`/public/articles/${id}/comments`, payload)
 }
 
@@ -32,6 +34,13 @@ export const authApi = {
 
 export const adminApi = {
   dashboard: () => http.get('/admin/dashboard'),
+  diagnostics: () => http.get('/admin/diagnostics'),
+  createBackup: () => http.post('/admin/backups?confirm=true', null, { responseType: 'blob' }),
+  restoreBackup: (file) => {
+    const data = new FormData()
+    data.set('file', file)
+    return http.post('/admin/backups/restore?confirm=true', data)
+  },
 
   attachments: (params) => http.get('/admin/attachments', { params }),
   uploadAttachment: (file) => uploadFile('/admin/attachments', file),
@@ -47,6 +56,11 @@ export const adminApi = {
   article: (id, config) => http.get(`/admin/articles/${id}`, config),
   createArticle: (payload) => http.post('/admin/articles', payload),
   updateArticle: (id, payload) => http.put(`/admin/articles/${id}`, payload),
+  articleVersions: (id) => http.get(`/admin/articles/${id}/versions`),
+  articleVersion: (id, versionId) => http.get(`/admin/articles/${id}/versions/${versionId}`),
+  createArticlePreviewLink: (id) => http.post(`/admin/articles/${id}/preview-link`),
+  articleOperations: (id) => http.get(`/admin/articles/${id}/operations`),
+  saveArticleOperations: (id, payload) => http.put(`/admin/articles/${id}/operations`, payload),
   publishArticle: (id, pinned = false) =>
     http.post(`/admin/articles/${id}/publish`, null, { params: { pinned } }),
   withdrawArticle: (id) => http.post(`/admin/articles/${id}/withdraw`),
@@ -64,6 +78,11 @@ export const adminApi = {
   deleteTag: (id) => http.delete(`/admin/tags/${id}`),
 
   comments: (params) => http.get('/admin/comments', { params }),
+  moderateComments: (ids, action) => http.post('/admin/comments/moderate', { ids, action }),
+  commentKeywordRules: () => http.get('/admin/comments/keyword-rules'),
+  saveCommentKeywordRules: (keywords) => http.put('/admin/comments/keyword-rules', { keywords }),
+  commentKeywordRulesEnabled: () => http.get('/admin/comments/keyword-rules/enabled'),
+  setCommentKeywordRulesEnabled: (enabled) => http.put('/admin/comments/keyword-rules/enabled', { enabled }),
   moderateComment: (id, action) =>
     http.post(`/admin/comments/${id}/moderate`, null, { params: { action } }),
   deleteComment: (id) => http.delete(`/admin/comments/${id}`),

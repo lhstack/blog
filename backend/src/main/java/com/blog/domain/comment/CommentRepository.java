@@ -16,9 +16,11 @@ public interface CommentRepository {
 
     List<Comment> findApprovedByArticleId(Long articleId);
 
+    PageResult<Comment> findApprovedPage(Long articleId, int page, int size);
+
     Map<Long, Long> countApprovedByArticleIds(Collection<Long> articleIds);
 
-    PageResult<Comment> search(Comment.Status status, Long articleId, DateRange dates, int page, int size);
+    PageResult<Comment> search(Comment.Status status, Long articleId, String keyword, DateRange dates, int page, int size);
 
     List<Comment> findRecentApproved(int limit);
 

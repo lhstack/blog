@@ -18,7 +18,7 @@ public class CommentPo {
     private String email;
     private String website;
     private String content;
-    private String ip;
+    private String matchedKeyword;
     private String status;
     private LocalDateTime createdAt;
 }

@@ -6,7 +6,7 @@ import com.blog.application.article.ArticleViews.ArticleCard;
 import com.blog.application.article.ArticleViews.ArticleDetail;
 import com.blog.application.category.CategoryApplicationService;
 import com.blog.application.comment.CommentApplicationService;
-import com.blog.application.comment.CommentViews.CommentThread;
+import com.blog.domain.common.PageResult;
 import com.blog.application.comment.CommentViews.CommentView;
 import com.blog.application.setting.SitePresentationApplicationService.AboutView;
 import com.blog.application.site.SiteApplicationService;
@@ -18,6 +18,7 @@ import com.blog.application.article.ArticleViews.TagView;
 import com.blog.domain.article.Article;
 import com.blog.domain.common.PageResult;
 import com.blog.interfaces.rest.support.ApiResponse;
+import com.blog.interfaces.rest.support.InMemoryRateLimiter;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -50,17 +51,20 @@ public class PublicContentController {
     private final CategoryApplicationService categoryService;
     private final TagApplicationService tagService;
     private final CommentApplicationService commentService;
+    private final InMemoryRateLimiter rateLimiter;
 
     public PublicContentController(SiteApplicationService siteService,
                                    ArticleApplicationService articleService,
                                    CategoryApplicationService categoryService,
                                    TagApplicationService tagService,
-                                   CommentApplicationService commentService) {
+                                   CommentApplicationService commentService,
+                                   InMemoryRateLimiter rateLimiter) {
         this.siteService = siteService;
         this.articleService = articleService;
         this.categoryService = categoryService;
         this.tagService = tagService;
         this.commentService = commentService;
+        this.rateLimiter = rateLimiter;
     }
 
     @Operation(summary = "站点信息")
@@ -99,10 +103,23 @@ public class PublicContentController {
         return articleService.publishedDetail(id);
     }
 
+    @GetMapping("/preview/{token}")
+    public ArticleDetail preview(@PathVariable String token) {
+        return articleService.previewByToken(token);
+    }
+
     @Operation(summary = "文章归档")
     @GetMapping("/archives")
     public List<ArchiveItem> archives() {
         return articleService.archives();
+    }
+
+    @Operation(summary = "按月分页加载归档文章")
+    @GetMapping("/archives/{year}/{month}")
+    public PageResult<ArticleCard> archiveMonth(@PathVariable int year, @PathVariable int month,
+                                                @RequestParam(defaultValue = "1") int page,
+                                                @RequestParam(defaultValue = "50") int size) {
+        return articleService.searchPublishedByMonth(year, month, page, size);
     }
 
     @Operation(summary = "分类列表")
@@ -119,8 +136,10 @@ public class PublicContentController {
 
     @Operation(summary = "文章评论列表")
     @GetMapping("/articles/{id}/comments")
-    public CommentThread comments(@PathVariable Long id) {
-        return commentService.listApproved(id);
+    public PageResult<CommentView> comments(@PathVariable Long id,
+                                            @RequestParam(defaultValue = "1") int page,
+                                            @RequestParam(defaultValue = "20") int size) {
+        return commentService.listApproved(id, page, size);
     }
 
     @Operation(summary = "提交评论", description = "提交后进入待审核状态，管理员通过后才公开")
@@ -128,6 +147,7 @@ public class PublicContentController {
     public ApiResponse<CommentView> submitComment(@PathVariable Long id,
                                                   @Valid @RequestBody SubmitCommentRequest request,
                                                   HttpServletRequest servletRequest) {
+        rateLimiter.consume("comment:" + servletRequest.getRemoteAddr(), 5, java.time.Duration.ofMinutes(1));
         CommentView view = commentService.submit(id, request.author(), request.email(),
                 request.website(), request.content(), clientIp(servletRequest));
         return ApiResponse.ok(view);

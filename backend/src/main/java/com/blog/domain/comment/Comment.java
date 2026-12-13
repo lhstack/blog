@@ -32,11 +32,12 @@ public class Comment {
     private final String website;
     private final String content;
     private final String ip;
+    private final String matchedKeyword;
     private Status status;
     private final LocalDateTime createdAt;
 
     public Comment(Long id, Long articleId, String author, String email, String website, String content,
-                   String ip, Status status, LocalDateTime createdAt) {
+                   String ip, String matchedKeyword, Status status, LocalDateTime createdAt) {
         this.id = id;
         this.articleId = articleId;
         this.author = author;
@@ -44,11 +45,16 @@ public class Comment {
         this.website = website;
         this.content = content;
         this.ip = ip;
+        this.matchedKeyword = matchedKeyword;
         this.status = status == null ? Status.PENDING : status;
         this.createdAt = createdAt;
     }
 
     public static Comment submit(Long articleId, String author, String email, String website, String content, String ip) {
+        return submit(articleId, author, email, website, content, ip, null);
+    }
+
+    public static Comment submit(Long articleId, String author, String email, String website, String content, String ip, String matchedKeyword) {
         if (articleId == null) {
             throw DomainException.invalid("评论必须归属一篇文章");
         }
@@ -62,7 +68,7 @@ public class Comment {
             throw DomainException.invalid("评论内容不能超过 2000 个字符");
         }
         return new Comment(null, articleId, author.trim(), email, website, content.trim(),
-                ip, Status.PENDING, LocalDateTime.now());
+                ip, matchedKeyword, Status.PENDING, LocalDateTime.now());
     }
 
     public void approve() {
@@ -104,6 +110,8 @@ public class Comment {
     public String ip() {
         return ip;
     }
+
+    public String matchedKeyword() { return matchedKeyword; }
 
     public Status status() {
         return status;

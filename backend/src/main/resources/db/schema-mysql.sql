@@ -36,10 +36,42 @@ CREATE TABLE IF NOT EXISTS blog_article (
     view_count BIGINT NOT NULL DEFAULT 0,
     created_at VARCHAR(19) NOT NULL,
     updated_at VARCHAR(19) NOT NULL,
+    lock_version BIGINT NOT NULL DEFAULT 0,
     published_at VARCHAR(19),
     INDEX idx_article_status_published (status, published_at DESC),
     INDEX idx_article_category (category_id),
     FOREIGN KEY (category_id) REFERENCES blog_category (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS blog_article_operations (
+    article_id BIGINT PRIMARY KEY,
+    scheduled_at VARCHAR(32),
+    series VARCHAR(120),
+    series_order INTEGER
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS blog_article_preview (
+    token VARCHAR(64) PRIMARY KEY,
+    article_id BIGINT NOT NULL,
+    expires_at VARCHAR(19) NOT NULL
+);
+CREATE INDEX idx_article_preview_expiry ON blog_article_preview(expires_at);
+
+CREATE TABLE IF NOT EXISTS blog_article_preview (
+    token VARCHAR(64) PRIMARY KEY,
+    article_id BIGINT NOT NULL,
+    expires_at VARCHAR(19) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blog_article_version (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    article_id BIGINT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT,
+    content LONGTEXT NOT NULL,
+    cover TEXT,
+    created_at VARCHAR(19) NOT NULL,
+    INDEX idx_article_version_article(article_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE IF NOT EXISTS blog_article_tag (
@@ -57,11 +89,17 @@ CREATE TABLE IF NOT EXISTS blog_comment (
     email TEXT,
     website TEXT,
     content TEXT NOT NULL,
-    ip TEXT,
-    status VARCHAR(16) NOT NULL DEFAULT 'APPROVED',
+    matched_keyword TEXT,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
     created_at VARCHAR(19) NOT NULL,
     INDEX idx_comment_article_status (article_id, status),
     FOREIGN KEY (article_id) REFERENCES blog_article (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS blog_comment_keyword (
+    id BIGINT PRIMARY KEY,
+    keywords TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE IF NOT EXISTS blog_site_setting (

@@ -18,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.HandlerMapping;
 
@@ -81,8 +82,10 @@ public class PublicPageController {
     }
 
     @GetMapping(value = {"/articles/{id}", "/articles/{id}/"}, produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> article(@PathVariable String id) throws JsonProcessingException {
+    public ResponseEntity<String> article(@PathVariable String id,
+                                          @RequestParam(required = false) String preview) throws JsonProcessingException {
         if (!id.matches("[0-9]{1,19}")) return notFound();
+        if (preview != null) return previewShell(preview);
         long articleId;
         try {
             articleId = Long.parseLong(id);
@@ -107,6 +110,16 @@ public class PublicPageController {
         String cover = image == null ? "" : "<img src=\"" + escape(image) + "\" alt=\"" + escape(article.title()) + "\">\n";
         return page(meta, "<article><h1>" + escape(article.title()) + "</h1>\n" + cover
                 + "<div class=\"markdown-body\">" + PublicPageHtml.articleMarkdown(article.content()) + "</div></article>");
+    }
+
+    private ResponseEntity<String> previewShell(String token) throws JsonProcessingException {
+        if (!token.matches("[A-Za-z0-9_-]{43}")) return notFound();
+        // 只返回 SPA 外壳；草稿内容须经预览 API 校验令牌后读取。
+        var meta = new PublicPageHtml.Metadata("文章预览", "", null, "", "website", null, Map.of());
+        return ResponseEntity.ok().contentType(HTML).cacheControl(CacheControl.noStore())
+                .header("X-Robots-Tag", "noindex, nofollow")
+                .header("Referrer-Policy", "no-referrer")
+                .body(html.render(meta, ""));
     }
 
     private ResponseEntity<String> page(PublicPageHtml.Metadata meta, String content) throws JsonProcessingException {

@@ -16,6 +16,7 @@ public class ArticlePo {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String title;
+    private Long lockVersion;
 
     /**
      * 可清空字段必须用 ALWAYS 更新策略。

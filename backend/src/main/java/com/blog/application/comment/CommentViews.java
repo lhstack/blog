@@ -19,11 +19,14 @@ public final class CommentViews {
             String avatarSeed,
             String status,
             LocalDateTime createdAt,
-            String articleTitle) {
+            String articleTitle,
+            String matchedKeyword) {
 
-        public static CommentView from(Comment comment) { return from(comment, null); }
+        public static CommentView from(Comment comment) { return from(comment, null, null); }
 
-        public static CommentView from(Comment comment, String articleTitle) {
+        public static CommentView from(Comment comment, String articleTitle) { return from(comment, articleTitle, null); }
+
+        public static CommentView from(Comment comment, String articleTitle, String matchedKeyword) {
             return new CommentView(
                     comment.id(),
                     comment.articleId(),
@@ -32,7 +35,7 @@ public final class CommentViews {
                     comment.content(),
                     comment.author(),
                     comment.status().name(),
-                    comment.createdAt(), articleTitle);
+                    comment.createdAt(), articleTitle, matchedKeyword);
         }
     }
 

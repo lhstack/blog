@@ -2,11 +2,65 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminApi } from '@/api'
+import { Modal, message } from 'ant-design-vue'
 import { formatNumber, fromNow } from '@/utils/format'
 
 const router = useRouter()
 const data = ref(null)
 const loading = ref(true)
+const diagnostics = ref(null)
+const backupLoading = ref(false)
+const restoreLoading = ref(false)
+const restoreInput = ref(null)
+
+function chooseRestore() {
+  restoreInput.value?.click()
+}
+
+function confirmRestore(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  Modal.confirm({
+    title: '校验并安排恢复此 SQLite 备份？',
+    content: '将先检查 ZIP 路径、数据库完整性和核心表。不会立即覆盖当前数据；下一次启动应用时才应用恢复，并保留被替换的数据在恢复暂存目录。确认目标环境与备份来源正确。',
+    okText: '确认校验并安排',
+    okButtonProps: { danger: true },
+    cancelText: '取消',
+    async onOk() {
+      restoreLoading.value = true
+      try {
+        const result = await adminApi.restoreBackup(file)
+        message.success(`备份已校验并暂存；重启后应用恢复（${formatBytes(result.expandedBytes)}）`)
+      } finally {
+        restoreLoading.value = false
+      }
+    }
+  })
+}
+async function downloadBackup() {
+  Modal.confirm({
+    title: '创建 SQLite 备份？',
+    content: '备份包含数据库与附件/音乐文件。仅支持 SQLite；文件将下载到本机，请妥善保管。',
+    okText: '确认创建并下载',
+    cancelText: '取消',
+    async onOk() {
+      backupLoading.value = true
+      try {
+        const blob = await adminApi.createBackup()
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `blog-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`
+        link.click()
+        URL.revokeObjectURL(url)
+        message.success('备份已生成并下载')
+      } finally {
+        backupLoading.value = false
+      }
+    }
+  })
+}
 
 const cards = computed(() => {
   if (!data.value) return []
@@ -33,9 +87,18 @@ const archiveHint = computed(() => {
   return count ? `近 ${count} 个月` : '暂无发布记录'
 })
 
+function formatBytes(value) {
+  if (!Number.isFinite(value) || value < 0) return '未知'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let amount = value
+  let unit = 0
+  while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit++ }
+  return `${amount.toFixed(unit ? 1 : 0)} ${units[unit]}`
+}
+
 onMounted(async () => {
   try {
-    data.value = await adminApi.dashboard()
+    [data.value, diagnostics.value] = await Promise.all([adminApi.dashboard(), adminApi.diagnostics()])
   } finally {
     loading.value = false
   }
@@ -56,6 +119,18 @@ onMounted(async () => {
           </div>
           <span class="stat-glow" />
         </div>
+      </div>
+
+      <div class="glass panel diagnostics-panel">
+        <div class="panel-head">
+          <h3>运行诊断</h3>
+          <span class="muted" role="status">数据库 {{ diagnostics?.database || '未知' }}（{{ diagnostics?.databaseType || '未知' }}）</span>
+        </div>
+        <p>附件记录：{{ diagnostics?.attachmentCount ?? '—' }}（{{ diagnostics ? formatBytes(diagnostics.attachmentBytes) : '—' }}）；音乐文件：{{ diagnostics ? formatBytes(diagnostics.musicBytes) : '—' }}；磁盘可用：{{ diagnostics ? formatBytes(diagnostics.usableBytes) : '—' }}</p>
+        <p>本进程登录失败：{{ diagnostics?.loginFailureAttempts ?? '—' }} 次；限流拒绝：{{ diagnostics?.rateLimitedRequests ?? '—' }} 次</p>
+        <a-button :loading="backupLoading" @click="downloadBackup">确认并下载 SQLite 备份</a-button>
+        <input ref="restoreInput" type="file" accept=".zip,application/zip" style="display: none" aria-label="选择 SQLite 备份 ZIP" @change="confirmRestore" />
+        <a-button danger :loading="restoreLoading" @click="chooseRestore">校验并安排恢复</a-button>
       </div>
 
       <div class="chart-row">

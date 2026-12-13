@@ -10,15 +10,24 @@ const route = useRoute()
 const article = ref(null)
 const comments = ref([])
 const commentPage = ref(1)
-const commentPageSize = 5
+const commentPageSize = 20
+const commentTotal = ref(0)
 const commentList = ref(null)
-const visibleComments = computed(() => {
-  const start = (commentPage.value - 1) * commentPageSize
-  return comments.value.slice(start, start + commentPageSize)
-})
-watch(commentPage, () => {
-  if (commentList.value) commentList.value.scrollTop = 0
-})
+let articleRequest = 0
+let commentRequest = 0
+async function loadCommentPage(page) {
+  const id = article.value?.id
+  if (!id || route.query.preview) return
+  const request = ++commentRequest
+  try {
+    const result = await publicApi.comments(id, { page, size: commentPageSize })
+    if (request !== commentRequest) return
+    comments.value = result.items || []
+    commentPage.value = result.page ?? page
+    commentTotal.value = result.total || 0
+    if (commentList.value) commentList.value.scrollTop = 0
+  } catch { /* 保留当前页；HTTP 层已提示 */ }
+}
 const loading = ref(true)
 const notFound = ref(false)
 const progress = ref(0)
@@ -26,33 +35,38 @@ const progress = ref(0)
 const submitting = ref(false)
 const form = ref({ author: '', email: '', website: '', content: '' })
 
+const oldArticle = computed(() => {
+  const lastUpdated = Date.parse(article.value?.updatedAt || article.value?.publishedAt || '')
+  return Number.isFinite(lastUpdated) && Date.now() - lastUpdated >= 365 * 24 * 60 * 60 * 1000
+})
 const html = computed(() => renderMarkdown(article.value?.content, { allowHtml: true }))
 const headings = computed(() => extractHeadings(article.value?.content))
 const activeHeading = ref('')
 
-async function load(id) {
+async function load(id, preview) {
+  const request = ++articleRequest
+  commentRequest++
+  article.value = null
+  comments.value = []
+  commentPage.value = 1
+  commentTotal.value = 0
   loading.value = true
   notFound.value = false
   try {
-    article.value = await publicApi.article(id)
-    comments.value = (await publicApi.comments(id)).items || []
-    commentPage.value = 1
+    const detail = preview ? await publicApi.previewArticle(preview) : await publicApi.article(id)
+    if (request !== articleRequest) return
+    article.value = detail
+    if (!preview) loadCommentPage(1)
   } catch (error) {
-    if (error.response?.status === 404) {
-      notFound.value = true
-      article.value = null
-    } else {
-      // 非 404（网络 / 500）由 axios 拦截器提示，这里保留空态而不是伪装成 404
-      article.value = null
-    }
+    if (request === articleRequest) notFound.value = error.response?.status === 404
   } finally {
-    loading.value = false
+    if (request === articleRequest) loading.value = false
   }
 }
 
-watch(() => route.params.id, (id) => {
-  if (id) load(id)
-})
+watch(() => [route.params.id, route.query.preview], ([id, preview]) => {
+  if (id) load(id, preview)
+}, { immediate: true })
 
 /* 阅读进度与目录高亮：只在文章页生效 */
 function onScroll() {
@@ -75,7 +89,7 @@ function scrollTo(id) {
   const el = document.getElementById(id)
   if (el) {
     const top = el.getBoundingClientRect().top + window.scrollY - 96
-    window.scrollTo({ top, behavior: 'smooth' })
+    window.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   }
 }
 
@@ -99,11 +113,12 @@ async function submitComment() {
 }
 
 onMounted(() => {
-  load(route.params.id)
   window.addEventListener('scroll', onScroll, { passive: true })
 })
 
 onBeforeUnmount(() => {
+  articleRequest++
+  commentRequest++
   window.removeEventListener('scroll', onScroll)
 })
 </script>
@@ -125,6 +140,9 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else-if="article">
+      <div v-if="route.query.preview" class="preview-notice" role="status">
+        这是限时预览链接，仅持有链接的人可查看；七天后失效。
+      </div>
       <div class="page-shell detail-grid">
         <article class="glass main-card rise-in">
           <header class="article-head">
@@ -146,12 +164,15 @@ onBeforeUnmount(() => {
                 更新于 {{ fromNow(article.updatedAt) }}
               </span>
             </div>
+            <p v-if="oldArticle" class="article-freshness" role="note">
+              本文发布已超过一年，内容可能过时；请结合当前情况判断。
+            </p>
             <div class="tag-row">
               <a-tag v-for="tag in article.tags" :key="tag.id" :color="tag.color"># {{ tag.name }}</a-tag>
             </div>
           </header>
 
-          <img v-if="article.cover" :src="article.cover" :alt="article.title" class="hero-cover" />
+          <img v-if="article.cover" :src="article.cover" :alt="article.title" class="hero-cover" loading="eager" decoding="async" />
 
           <div class="markdown-body" v-html="html" />
 
@@ -179,13 +200,14 @@ onBeforeUnmount(() => {
           <div v-if="headings.length" class="glass toc-card">
             <h3>目录</h3>
             <ul>
-              <li
-                v-for="heading in headings"
-                :key="heading.id"
-                :class="{ 'is-sub': heading.level === 3, 'is-active': activeHeading === heading.id }"
-                @click="scrollTo(heading.id)"
-              >
-                {{ heading.text }}
+              <li v-for="heading in headings" :key="heading.id">
+                <button
+                  type="button"
+                  class="toc-link"
+                  :class="{ 'is-sub': heading.level === 3, 'is-active': activeHeading === heading.id }"
+                  :aria-current="activeHeading === heading.id ? 'location' : undefined"
+                  @click="scrollTo(heading.id)"
+                >{{ heading.text }}</button>
               </li>
             </ul>
           </div>
@@ -201,13 +223,13 @@ onBeforeUnmount(() => {
         </aside>
       </div>
 
-      <section class="page-shell comment-section">
-        <h2 class="section-title">留言（{{ comments.length }}）</h2>
+      <section v-if="!route.query.preview" class="page-shell comment-section">
+        <h2 class="section-title">留言（{{ commentTotal }}）</h2>
 
         <div class="comment-body">
           <div class="glass comment-list-card">
             <ul ref="commentList" class="comment-thread" tabindex="0" aria-label="公开留言">
-            <li v-for="comment in visibleComments" :key="comment.id" class="comment-item">
+            <li v-for="comment in comments" :key="comment.id" class="comment-item">
               <div class="avatar">{{ comment.author.slice(0, 1) }}</div>
               <div class="comment-main">
                 <div class="comment-head">
@@ -222,11 +244,11 @@ onBeforeUnmount(() => {
                 <p>{{ comment.content }}</p>
               </div>
             </li>
-            <li v-if="!comments.length" class="muted empty-tip">还没有留言，来说点什么吧。</li>
+            <li v-if="!commentTotal" class="muted empty-tip">还没有留言，来说点什么吧。</li>
             </ul>
             <div class="comment-pager" aria-label="留言分页">
-              <a-pagination v-model:current="commentPage" :total="comments.length" :page-size="commentPageSize"
-                :show-size-changer="false" size="small" :simple="true" />
+              <a-pagination :current="commentPage" :total="commentTotal" :page-size="commentPageSize"
+                :show-size-changer="false" size="small" :simple="true" @change="loadCommentPage" />
             </div>
           </div>
 
@@ -327,6 +349,30 @@ onBeforeUnmount(() => {
   color: var(--ink-3);
   padding-left: 14px;
   border-left: 3px solid rgba(99, 102, 241, 0.35);
+}
+
+.preview-notice {
+  position: sticky;
+  z-index: 10;
+  top: 8px;
+  width: min(960px, calc(100% - 32px));
+  margin: 12px auto;
+  padding: 10px 14px;
+  border: 1px solid rgba(22, 119, 255, 0.3);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--ink-2);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+}
+
+.article-freshness {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid #d48806;
+  border-radius: 6px;
+  background: rgba(250, 173, 20, 0.12);
+  color: var(--ink-2);
+  font-size: 13px;
 }
 
 .article-meta {
@@ -438,25 +484,40 @@ onBeforeUnmount(() => {
 }
 
 .toc-card li {
+  padding: 0;
+}
+
+.toc-link {
+  width: 100%;
   padding: 5px 10px;
+  border: 0;
   border-left: 2px solid transparent;
-  font-size: 12.5px;
+  background: transparent;
   color: var(--ink-3);
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
   cursor: pointer;
   line-height: 1.5;
   transition: color var(--dur-fast) linear, border-color var(--dur-fast) linear;
 }
 
-.toc-card li:hover {
+.toc-link:hover,
+.toc-link:focus-visible {
   color: var(--brand-1);
 }
 
-.toc-card li.is-sub {
+.toc-link:focus-visible {
+  outline: 2px solid var(--brand-1);
+  outline-offset: 2px;
+}
+
+.toc-link.is-sub {
   padding-left: 20px;
   font-size: 12px;
 }
 
-.toc-card li.is-active {
+.toc-link.is-active {
   color: var(--brand-1);
   border-left-color: var(--brand-1);
   font-weight: 600;

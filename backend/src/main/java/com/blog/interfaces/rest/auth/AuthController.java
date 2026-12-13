@@ -5,6 +5,8 @@ import com.blog.application.auth.AuthViews.LoginResult;
 import com.blog.application.auth.AuthViews.ProfileView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.blog.interfaces.rest.support.InMemoryRateLimiter;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -20,19 +22,24 @@ public class AuthController {
 
     private final AuthApplicationService authService;
     private final TokenIssuer tokenIssuer;
+    private final InMemoryRateLimiter rateLimiter;
 
-    public AuthController(AuthApplicationService authService, TokenIssuer tokenIssuer) {
+    public AuthController(AuthApplicationService authService, TokenIssuer tokenIssuer,
+                          InMemoryRateLimiter rateLimiter) {
         this.authService = authService;
         this.tokenIssuer = tokenIssuer;
+        this.rateLimiter = rateLimiter;
     }
 
     @Operation(summary = "登录", description = "校验凭证并签发 Sa-Token")
     @PostMapping("/login")
-    public LoginResult login(@Valid @RequestBody LoginRequest request) {
-        ProfileView profile = authService.authenticate(request.username(), request.password())
-                .orElseThrow(() -> new com.blog.domain.common.DomainException(
-                        "UNAUTHORIZED", "用户名或密码不正确"));
-        return tokenIssuer.issue(profile);
+    public LoginResult login(@Valid @RequestBody LoginRequest request, HttpServletRequest servletRequest) {
+        var profile = authService.authenticate(request.username(), request.password());
+        if (profile.isEmpty()) {
+            rateLimiter.consume("login:" + servletRequest.getRemoteAddr(), 10, java.time.Duration.ofMinutes(15));
+            throw new com.blog.domain.common.DomainException("UNAUTHORIZED", "用户名或密码不正确");
+        }
+        return tokenIssuer.issue(profile.get());
     }
 }
 

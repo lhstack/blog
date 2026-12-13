@@ -7,12 +7,23 @@ import AdminArticlePreview from '@/components/admin/AdminArticlePreview.vue'
 
 const loading = ref(false)
 const rows = ref([])
+const keywordManagerOpen = ref(false)
+const keywordRules = ref(null)
+const keywordRulesEnabled = ref(true)
+const keywordRulesBusy = ref(false)
+const newKeyword = ref('')
+const editingKeywordIndex = ref(null)
+const editedKeyword = ref('')
+const maxKeywordRules = 100
+const maxKeywordLength = 100
+const selectedIds = ref([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const listBody = ref(null)
 let listRequest = 0
 const status = ref('ALL')
+const keyword = ref('')
 const selectedComment = ref(null)
 const previewId = ref(null)
 const articleId = ref(undefined)
@@ -69,7 +80,7 @@ async function load() {
   const request = ++listRequest
   loading.value = true
   try {
-    const result = await adminApi.comments({ status: status.value, articleId: articleId.value,
+    const result = await adminApi.comments({ status: status.value, articleId: articleId.value, keyword: keyword.value || undefined,
       from: dates.value?.[0], to: dates.value?.[1], page: page.value, size: pageSize })
     if (request !== listRequest) return
     const lastPage = Math.max(1, Math.ceil(result.total / pageSize))
@@ -84,6 +95,105 @@ async function load() {
   } finally {
     if (request === listRequest) loading.value = false
   }
+}
+
+function openKeywordManager() {
+  newKeyword.value = ''
+  cancelKeywordEdit()
+  keywordManagerOpen.value = true
+  loadKeywordRules()
+}
+
+function closeKeywordManager() {
+  if (!keywordRulesBusy.value) keywordManagerOpen.value = false
+}
+
+async function loadKeywordRules() {
+  keywordRules.value = null
+  keywordRulesBusy.value = true
+  try {
+    const [rules, enabled] = await Promise.all([adminApi.commentKeywordRules(), adminApi.commentKeywordRulesEnabled()])
+    keywordRulesEnabled.value = enabled
+    keywordRules.value = rules
+  } catch { /* HTTP 层提示错误；弹窗内可重试。 */ } finally {
+    keywordRulesBusy.value = false
+  }
+}
+
+function editKeyword(index) {
+  editingKeywordIndex.value = index
+  editedKeyword.value = keywordRules.value[index]
+}
+
+function cancelKeywordEdit() {
+  editingKeywordIndex.value = null
+  editedKeyword.value = ''
+}
+
+async function addKeyword() {
+  if (keywordRulesBusy.value || editingKeywordIndex.value !== null || keywordRules.value.length >= maxKeywordRules) return
+  const keyword = validateKeyword(newKeyword.value)
+  if (keyword && await saveKeywordRules([...keywordRules.value, keyword])) newKeyword.value = ''
+}
+
+async function updateKeyword() {
+  const index = editingKeywordIndex.value
+  if (index === null || keywordRulesBusy.value) return
+  const keyword = validateKeyword(editedKeyword.value, index)
+  if (!keyword) return
+  if (keyword === keywordRules.value[index] || await saveKeywordRules(keywordRules.value.map((rule, i) => i === index ? keyword : rule))) {
+    cancelKeywordEdit()
+  }
+}
+
+async function deleteKeyword(index) {
+  if (keywordRulesBusy.value || editingKeywordIndex.value !== null) return
+  await saveKeywordRules(keywordRules.value.filter((_, i) => i !== index))
+}
+
+function validateKeyword(input, editingIndex = null) {
+  const keyword = input.trim()
+  if (!keyword || keyword.length > maxKeywordLength || /[\r\n]/.test(keyword)) {
+    message.warning(`请输入 1–${maxKeywordLength} 个字符的单行关键词`)
+    return null
+  }
+  if (keywordRules.value.some((rule, index) => index !== editingIndex && rule === keyword)) {
+    message.warning('该关键词已存在')
+    return null
+  }
+  return keyword
+}
+
+async function saveKeywordRules(rules) {
+  keywordRulesBusy.value = true
+  try {
+    keywordRules.value = await adminApi.saveCommentKeywordRules(rules)
+    message.success('评论关键词规则已保存')
+    return true
+  } catch {
+    // HTTP 层已提示，保留当前列表和编辑内容。
+    return false
+  } finally {
+    keywordRulesBusy.value = false
+  }
+}
+
+async function toggleKeywordRules(enabled) {
+  if (keywordRulesBusy.value) return
+  keywordRulesBusy.value = true
+  try {
+    keywordRulesEnabled.value = await adminApi.setCommentKeywordRulesEnabled(enabled)
+    message.success(keywordRulesEnabled.value ? '关键词审核已启用' : '关键词审核已暂停')
+  } catch { /* HTTP 层提示错误；保留原开关状态。 */ } finally {
+    keywordRulesBusy.value = false
+  }
+}
+
+async function moderateSelected(action) {
+  await adminApi.moderateComments(selectedIds.value, action)
+  selectedIds.value = []
+  message.success('批量审核完成')
+  load()
 }
 
 async function moderate(record, action) {
@@ -114,6 +224,11 @@ onMounted(load)
 <template>
   <div class="comment-page admin-list-page">
     <div class="glass toolbar">
+      <a-input v-model:value="keyword" placeholder="按评论内容关键词筛选" allow-clear style="width: 220px"
+        @press-enter="page = 1; load()" @change="page = 1; load()" />
+      <a-button @click="openKeywordManager">关键词管理</a-button>
+      <a-button :disabled="!selectedIds.length" @click="moderateSelected('approve')">批量通过</a-button>
+      <a-button danger :disabled="!selectedIds.length" @click="moderateSelected('reject')">批量拒绝</a-button>
       <a-select
         v-model:value="status"
         :options="statusOptions"
@@ -130,9 +245,13 @@ onMounted(load)
 
     <div ref="listBody" class="glass comment-content admin-list-scroll">
       <a-table :columns="columns" :data-source="rows" :loading="loading" :pagination="false"
+        :row-selection="{ selectedRowKeys: selectedIds, onChange: keys => selectedIds = keys }"
         row-key="id" size="middle" :scroll="{ x: 1080 }" :locale="{ emptyText: '没有符合条件的评论' }">
         <template #bodyCell="{ column, record }">
-          <p v-if="column.key === 'content'" class="comment-excerpt">{{ record.content }}</p>
+          <p v-if="column.key === 'content'" class="comment-excerpt">
+            {{ record.content }}
+            <a-tag v-if="record.matchedKeyword" color="orange">命中：{{ record.matchedKeyword }}</a-tag>
+          </p>
           <div v-else-if="column.key === 'article'" class="article-cell">
             <span :title="record.articleTitle">{{ record.articleTitle || '文章不可用' }}</span>
             <a-button v-if="record.articleTitle" type="link" size="small" @click="previewId = record.articleId">预览</a-button>
@@ -165,6 +284,54 @@ onMounted(load)
       />
     </div>
 
+    <a-modal :open="keywordManagerOpen" title="关键词管理" :footer="null" :mask-closable="false"
+      :keyboard="!keywordRulesBusy" :closable="!keywordRulesBusy" @cancel="closeKeywordManager">
+      <template v-if="keywordRules !== null">
+        <div class="keyword-rule-row">
+          <span>关键词审核：{{ keywordRulesEnabled ? '已启用' : '已暂停' }}</span>
+          <a-switch :checked="keywordRulesEnabled" :disabled="keywordRulesBusy" aria-label="启用关键词审核"
+            @change="toggleKeywordRules" />
+        </div>
+        <p class="muted keyword-rule-note">启用时标记新评论中命中的关键词，评论仍需人工审核。暂停不会清空已有规则。</p>
+        <div class="keyword-rule-row">
+          <a-input v-model:value="newKeyword" placeholder="输入一个关键词" aria-label="新增关键词"
+            :maxlength="maxKeywordLength" :disabled="keywordRulesBusy || editingKeywordIndex !== null || keywordRules.length >= maxKeywordRules"
+            @press-enter="addKeyword" />
+          <a-button type="primary"
+            :disabled="keywordRulesBusy || editingKeywordIndex !== null || !newKeyword.trim() || keywordRules.length >= maxKeywordRules"
+            @click="addKeyword">新增</a-button>
+        </div>
+        <p class="muted keyword-rule-note">{{ keywordRules.length }} / {{ maxKeywordRules }} 个关键词</p>
+        <a-list class="keyword-rule-list" size="small" bordered :data-source="keywordRules" :locale="{ emptyText: '暂无关键词' }">
+          <template #renderItem="{ item, index }">
+            <a-list-item :key="item">
+              <a-input v-if="editingKeywordIndex === index" v-model:value="editedKeyword" aria-label="编辑关键词"
+                :maxlength="maxKeywordLength" :disabled="keywordRulesBusy" @press-enter="updateKeyword" />
+              <span v-else class="keyword-rule-text">{{ item }}</span>
+              <template #actions>
+                <template v-if="editingKeywordIndex === index">
+                  <a-button type="link" size="small" :disabled="keywordRulesBusy || !editedKeyword.trim()" @click="updateKeyword">保存</a-button>
+                  <a-button type="link" size="small" :disabled="keywordRulesBusy" @click="cancelKeywordEdit">取消</a-button>
+                </template>
+                <template v-else>
+                  <a-button type="link" size="small" :disabled="keywordRulesBusy || editingKeywordIndex !== null" @click="editKeyword(index)">编辑</a-button>
+                  <a-popconfirm title="删除这个关键词？" ok-text="删除" cancel-text="取消"
+                    :disabled="keywordRulesBusy || editingKeywordIndex !== null" @confirm="deleteKeyword(index)">
+                    <a-button type="link" size="small" danger :disabled="keywordRulesBusy || editingKeywordIndex !== null">删除</a-button>
+                  </a-popconfirm>
+                </template>
+              </template>
+            </a-list-item>
+          </template>
+        </a-list>
+      </template>
+      <p v-else-if="keywordRulesBusy" role="status">正在加载关键词规则…</p>
+      <div v-else class="keyword-rule-row" role="alert">
+        <span>关键词规则未能加载。</span>
+        <a-button @click="loadKeywordRules">重试</a-button>
+      </div>
+    </a-modal>
+
     <a-modal :open="Boolean(selectedComment)" title="评论详情" :footer="null" @cancel="selectedComment = null">
       <div v-if="selectedComment">
         <div class="actions">
@@ -191,6 +358,11 @@ onMounted(load)
   padding: 12px 18px;
   font-size: 13px;
 }
+
+.keyword-rule-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.keyword-rule-note { margin: 8px 0 12px; }
+.keyword-rule-list { max-height: min(40vh, 320px); overflow-y: auto; }
+.keyword-rule-text { min-width: 0; overflow-wrap: anywhere; }
 
 .article-cell { display: flex; align-items: center; gap: 4px; }
 .article-cell span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

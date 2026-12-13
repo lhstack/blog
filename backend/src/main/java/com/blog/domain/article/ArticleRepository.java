@@ -18,6 +18,8 @@ public interface ArticleRepository {
 
     PageResult<Article> search(ArticleQuery query);
 
+    PageResult<Article> searchPublishedByMonth(int year, int month, int page, int size);
+
     /** 最近发布的文章摘要，按发布时间倒序，不考虑置顶。 */
     List<ArticleFeedEntry> findLatestPublishedEntries(int limit);
 
@@ -26,7 +28,24 @@ public interface ArticleRepository {
 
     record PublishedLocation(Long id, LocalDateTime updatedAt) {}
 
+    /** 事务内先锁文章行，再读取或更改该文章及其计划。 */
+    Optional<Article> findForMutation(Long id);
+
     Article save(Article article);
+
+    void snapshotRevision(Long id, LocalDateTime now, int retention);
+
+    ArticleOperations findOperations(Long id);
+
+    void replaceOperations(Long id, ArticleOperations operations);
+
+    List<Long> findDueIds(LocalDateTime cutoff, int limit);
+
+    boolean clearDueSchedule(Long id, LocalDateTime cutoff);
+
+    void clearSchedule(Long id);
+
+    void deleteOperations(Long id);
 
     void deleteById(Long id);
 

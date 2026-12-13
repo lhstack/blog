@@ -2,7 +2,7 @@ type Output = 'json' | 'download' | 'sse' | 'rss';
 type Operation = {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; output?: Output;
   query?: string; input?: 'data' | 'markdown' | 'article' | 'upload' | 'login' | 'password' | 'order' | 'name';
-  yes?: boolean; uploadLimit?: number; select?: 'tracks'; signOut?: boolean;
+  yes?: boolean; confirmationParam?: string; uploadLimit?: number; select?: 'tracks'; signOut?: boolean;
 };
 
 const publicPath = '/api/public';
@@ -26,6 +26,7 @@ export const commands: Record<string, Operation> = Object.assign(Object.create(n
   'public about': get(`${publicPath}/about`),
   'public articles': get(`${publicPath}/articles`, articleQuery),
   'public article': get(`${publicPath}/articles/:id`),
+  'public preview': get(`${publicPath}/preview/:token`),
   'public archives': get(`${publicPath}/archives`),
   'public categories': get(`${publicPath}/categories`),
   'public tags': get(`${publicPath}/tags`),
@@ -52,6 +53,9 @@ export const commands: Record<string, Operation> = Object.assign(Object.create(n
   'profile avatar-upload': upload(`${profile}/avatar`, 5),
   'profile password': { ...put(`${profile}/password`, 'password'), yes: true, signOut: true },
   'dashboard': get(`${admin}/dashboard`),
+  'diagnostics': get(`${admin}/diagnostics`),
+  'backup create': { method: 'POST', path: `${admin}/backups`, output: 'download', yes: true, confirmationParam: 'confirm' },
+  'backup restore': { ...upload(`${admin}/backups/restore`, 100), yes: true, confirmationParam: 'confirm' },
 
   'article list': get(articles, `${articleQuery} status from to`),
   'article get': get(`${articles}/:id`),
@@ -63,6 +67,10 @@ export const commands: Record<string, Operation> = Object.assign(Object.create(n
   'article pin': post(`${articles}/:id/pin?pinned=true`, undefined, { yes: true }),
   'article unpin': post(`${articles}/:id/pin?pinned=false`, undefined, { yes: true }),
   'article delete': remove(`${articles}/:id`),
+  'article versions': get(`${articles}/:id/versions`),
+  'article schedule': put(`${articles}/:id/operations`, 'data'),
+  'article operations': get(`${articles}/:id/operations`),
+  'article preview-link': post(`${articles}/:id/preview-link`, undefined, { yes: true }),
 
   'category list': get(`${admin}/categories`),
   'category create': post(`${admin}/categories`, 'data'),
@@ -77,6 +85,11 @@ export const commands: Record<string, Operation> = Object.assign(Object.create(n
   'comment approve': post(`${admin}/comments/:id/moderate?action=approve`, undefined, { yes: true }),
   'comment reject': post(`${admin}/comments/:id/moderate?action=reject`, undefined, { yes: true }),
   'comment delete': remove(`${admin}/comments/:id`),
+  'comment rules-get': get(`${admin}/comments/keyword-rules`),
+  'comment rules-status': get(`${admin}/comments/keyword-rules/enabled`),
+  'comment rules-set': put(`${admin}/comments/keyword-rules`),
+  'comment rules-enable': post(`${admin}/comments/keyword-rules/enable`, undefined, { yes: true }),
+  'comment rules-disable': post(`${admin}/comments/keyword-rules/disable`, undefined, { yes: true }),
   'attachment list': get(`${admin}/attachments`, 'page kind keyword from to'),
   'attachment upload': upload(`${admin}/attachments`, 20),
   'attachment download': download(`${admin}/attachments/files/:filename`),

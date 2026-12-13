@@ -32,6 +32,7 @@ public class Article {
     }
 
     private final Long id;
+    private final long lockVersion;
     private String title;
     private String summary;
     private String content;
@@ -47,8 +48,9 @@ public class Article {
 
     public Article(Long id, String title, String summary, String content, String cover, Long categoryId,
                    Set<Long> tagIds, Status status, boolean pinned, long viewCount,
-                   LocalDateTime createdAt, LocalDateTime updatedAt, LocalDateTime publishedAt) {
+                   LocalDateTime createdAt, LocalDateTime updatedAt, LocalDateTime publishedAt, long lockVersion) {
         this.id = id;
+        this.lockVersion = lockVersion;
         this.title = title;
         this.summary = summary;
         this.content = content;
@@ -70,7 +72,7 @@ public class Article {
         LocalDateTime now = LocalDateTime.now();
         return new Article(null, title.trim(), summary, content, cover, categoryId,
                 tagIds == null ? Set.of() : new LinkedHashSet<>(tagIds),
-                Status.DRAFT, false, 0L, now, now, null);
+                Status.DRAFT, false, 0L, now, now, null, 0L);
     }
 
     /** 保存编辑内容；已发布文章保持发布时间不变。 */
@@ -153,6 +155,10 @@ public class Article {
 
     public Long id() {
         return id;
+    }
+
+    public long lockVersion() {
+        return lockVersion;
     }
 
     public String title() {

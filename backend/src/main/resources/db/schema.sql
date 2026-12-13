@@ -37,12 +37,38 @@ CREATE TABLE IF NOT EXISTS blog_article (
     view_count   INTEGER NOT NULL DEFAULT 0,
     created_at   TEXT    NOT NULL,
     updated_at   TEXT    NOT NULL,
+    lock_version INTEGER NOT NULL DEFAULT 0,
     published_at TEXT,
     FOREIGN KEY (category_id) REFERENCES blog_category (id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_article_status_published ON blog_article (status, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_article_category ON blog_article (category_id);
+
+CREATE TABLE IF NOT EXISTS blog_article_operations (
+    article_id INTEGER PRIMARY KEY,
+    scheduled_at TEXT,
+    series TEXT,
+    series_order INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS blog_article_preview (
+    token VARCHAR(64) PRIMARY KEY,
+    article_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+
+CREATE TABLE IF NOT EXISTS blog_article_version (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    article_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT,
+    content TEXT NOT NULL,
+    cover TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_article_version_article ON blog_article_version(article_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS blog_article_tag (
     article_id INTEGER NOT NULL,
@@ -59,13 +85,18 @@ CREATE TABLE IF NOT EXISTS blog_comment (
     email      TEXT,
     website    TEXT,
     content    TEXT    NOT NULL,
-    ip         TEXT,
-    status     TEXT    NOT NULL DEFAULT 'APPROVED',
+    matched_keyword TEXT,
+    status     TEXT    NOT NULL DEFAULT 'PENDING',
     created_at TEXT    NOT NULL,
     FOREIGN KEY (article_id) REFERENCES blog_article (id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_comment_article_status ON blog_comment (article_id, status);
+
+CREATE TABLE IF NOT EXISTS blog_comment_keyword (
+    id INTEGER PRIMARY KEY,
+    keywords TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE
+);
 
 -- 站点级运营信息（单行表，固定 id=1）：备案号属于运营数据，改值不需要重启。
 CREATE TABLE IF NOT EXISTS blog_site_setting (

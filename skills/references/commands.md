@@ -32,15 +32,18 @@ Commands default to pretty JSON, or one compact JSON object/value with `--json`.
 | Public RSS, snapshot/dashboard and SSE | `public rss/stats/dashboard/watch` |
 | Public playlist and media | `public playlist`, `public music <id> --out FILE`, `public attachment/site-avatar/profile-avatar <filename> --out FILE` |
 | Administrator access check, login, logout, profile and password | `config check`, `auth login/status/logout`, `profile get/set/avatar-upload/password` |
-| Admin dashboard and articles | `dashboard`, `article list/get/preview/create/update/publish/withdraw/pin/unpin/delete` |
+| Admin dashboard and diagnostics | `dashboard`, `diagnostics`, `backup create/restore` (SQLite only; restore needs `--yes`) |
+| Admin articles, version history, operations, and expiring preview shares | `article list/get/preview/versions/schedule/operations/preview-link/publish/withdraw/pin/unpin/delete` |
 | Category and tag management | `category list/create/update/delete`, `tag list/create/update/delete` |
-| Comment queue and moderation | `comment list/approve/reject/delete` |
+| Comment queue, keyword moderation rules, and moderation | `comment list/rules-get/rules-status/rules-set/rules-enable/rules-disable/approve/reject/delete` |
 | Attachment management | `attachment list/upload/download/rename/delete` |
 | Site identity, public contact links, filing information and site avatar | `site identity-get/identity-set/settings-get/settings-set/avatar-get/avatar-set/avatar-upload` |
 | About page and typewriter schedule | `site about-get/about-set/typewriter-get/typewriter-set` |
 | Background music | `music list/upload/rename/order/remove` |
 
-**Preview is read-only:** `article preview <id>` returns the admin article including Markdown, without incrementing views. `public article <id>` increments views like opening the website. CLI covers server-backed operations, not browser layout, playback controls, or animations. Native servers currently return HTTP 501 for avatar uploads; set the avatar URL or use the JAR server.
+- Keyword moderation rules can be edited with `comment rules-set --data FILE` and globally enabled/disabled with `comment rules-enable/disable --yes`; matched comments enter pending review and expose the matching reason.
+
+`backup create --yes --out FILE` creates a SQLite ZIP snapshot. `backup restore --file FILE --yes` validates and stages a SQLite backup; it is applied only on the next application startup, after a restore plan is explicitly confirmed. The prior database/media files remain under `.restore-staging/<restore-id>/previous` for rollback. Archive validation checks paths, size, SQLite integrity, and required core tables. MySQL/PostgreSQL use their native backup tools. The restore upload is limited to 100 MB.
 
 ## Files and payloads
 

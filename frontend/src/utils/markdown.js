@@ -107,6 +107,10 @@ export function renderMarkdown(source, { allowHtml = false, privateAttachments =
   if (!allowHtml) return html
 
   const body = DOMPurify.sanitize(html, articleHtml)
+  for (const image of body.querySelectorAll('img')) {
+    if (!image.hasAttribute('loading')) image.loading = 'lazy'
+    if (!image.hasAttribute('decoding')) image.decoding = 'async'
+  }
   for (const link of body.querySelectorAll('a[href]')) {
     const href = link.getAttribute('href')
     if (link.target.toLowerCase() === '_blank' || /^https?:\/\//i.test(href)) {

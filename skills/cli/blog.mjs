@@ -30,6 +30,7 @@ var commands = Object.assign(/* @__PURE__ */ Object.create(null), {
   "public about": get(`${publicPath}/about`),
   "public articles": get(`${publicPath}/articles`, articleQuery),
   "public article": get(`${publicPath}/articles/:id`),
+  "public preview": get(`${publicPath}/preview/:token`),
   "public archives": get(`${publicPath}/archives`),
   "public categories": get(`${publicPath}/categories`),
   "public tags": get(`${publicPath}/tags`),
@@ -55,6 +56,9 @@ var commands = Object.assign(/* @__PURE__ */ Object.create(null), {
   "profile avatar-upload": upload(`${profile}/avatar`, 5),
   "profile password": { ...put(`${profile}/password`, "password"), yes: true, signOut: true },
   "dashboard": get(`${admin}/dashboard`),
+  "diagnostics": get(`${admin}/diagnostics`),
+  "backup create": { method: "POST", path: `${admin}/backups`, output: "download", yes: true, confirmationParam: "confirm" },
+  "backup restore": { ...upload(`${admin}/backups/restore`, 100), yes: true, confirmationParam: "confirm" },
   "article list": get(articles, `${articleQuery} status from to`),
   "article get": get(`${articles}/:id`),
   "article preview": get(`${articles}/:id`),
@@ -65,6 +69,10 @@ var commands = Object.assign(/* @__PURE__ */ Object.create(null), {
   "article pin": post(`${articles}/:id/pin?pinned=true`, void 0, { yes: true }),
   "article unpin": post(`${articles}/:id/pin?pinned=false`, void 0, { yes: true }),
   "article delete": remove(`${articles}/:id`),
+  "article versions": get(`${articles}/:id/versions`),
+  "article schedule": put(`${articles}/:id/operations`, "data"),
+  "article operations": get(`${articles}/:id/operations`),
+  "article preview-link": post(`${articles}/:id/preview-link`, void 0, { yes: true }),
   "category list": get(`${admin}/categories`),
   "category create": post(`${admin}/categories`, "data"),
   "category update": put(`${admin}/categories/:id`),
@@ -77,6 +85,11 @@ var commands = Object.assign(/* @__PURE__ */ Object.create(null), {
   "comment approve": post(`${admin}/comments/:id/moderate?action=approve`, void 0, { yes: true }),
   "comment reject": post(`${admin}/comments/:id/moderate?action=reject`, void 0, { yes: true }),
   "comment delete": remove(`${admin}/comments/:id`),
+  "comment rules-get": get(`${admin}/comments/keyword-rules`),
+  "comment rules-status": get(`${admin}/comments/keyword-rules/enabled`),
+  "comment rules-set": put(`${admin}/comments/keyword-rules`),
+  "comment rules-enable": post(`${admin}/comments/keyword-rules/enable`, void 0, { yes: true }),
+  "comment rules-disable": post(`${admin}/comments/keyword-rules/disable`, void 0, { yes: true }),
   "attachment list": get(`${admin}/attachments`, "page kind keyword from to"),
   "attachment upload": upload(`${admin}/attachments`, 20),
   "attachment download": download(`${admin}/attachments/files/:filename`),
@@ -296,7 +309,7 @@ function flags(operation) {
   return keys;
 }
 function usage(name, operation) {
-  const positional = operation.path.match(/:(id|filename)/)?.[1];
+  const positional = operation.path.match(/:(id|filename|token)/)?.[1];
   const options = flags(operation).map((key) => `--${key}${["yes", "password-stdin"].includes(key) ? "" : " <value>"}`);
   return `blog ${name}${positional ? ` <${positional}>` : ""}${options.length ? `  ${options.join("  ")}` : ""}`;
 }
@@ -383,7 +396,7 @@ async function payload(operation, options) {
   }
 }
 function requestUrl(site, operation, positionals, options) {
-  const slot = operation.path.match(/:(id|filename)/)?.[1];
+  const slot = operation.path.match(/:(id|filename|token)/)?.[1];
   if (positionals.length !== (slot ? 1 : 0))
     throw new CliError(slot ? `Expected one <${slot}> argument` : "Unexpected positional argument");
   const value = positionals[0];
@@ -399,6 +412,8 @@ function requestUrl(site, operation, positionals, options) {
       throw new CliError("--pinned must be true or false");
     url.searchParams.set(key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()), value2);
   }
+  if (operation.confirmationParam && options.yes)
+    url.searchParams.set(operation.confirmationParam, "true");
   return url;
 }
 function writeResult(result, json) {

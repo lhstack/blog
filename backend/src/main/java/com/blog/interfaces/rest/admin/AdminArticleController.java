@@ -1,6 +1,8 @@
 package com.blog.interfaces.rest.admin;
 
 import com.blog.application.article.ArticleApplicationService;
+import com.blog.application.article.ArticleOperationsService;
+import com.blog.domain.article.ArticleOperations;
 import com.blog.application.article.ArticleCommand;
 import com.blog.application.article.ArticleViews.ArticleCard;
 import com.blog.application.article.ArticleViews.ArticleDetail;
@@ -23,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Tag(name = "后台-文章", description = "文章增删改与状态流转")
@@ -31,9 +34,11 @@ import java.util.List;
 public class AdminArticleController {
 
     private final ArticleApplicationService articleService;
+    private final ArticleOperationsService operations;
 
-    public AdminArticleController(ArticleApplicationService articleService) {
+    public AdminArticleController(ArticleApplicationService articleService, ArticleOperationsService operations) {
         this.articleService = articleService;
+        this.operations = operations;
     }
 
     @Operation(summary = "文章列表（含草稿）")
@@ -66,7 +71,33 @@ public class AdminArticleController {
     @Operation(summary = "更新文章")
     @PutMapping("/{id}")
     public ArticleDetail update(@PathVariable Long id, @Valid @RequestBody ArticleRequest request) {
-        return articleService.update(id, toCommand(request));
+        return articleService.update(id, toCommand(request), request.expectedVersion(), request.expectedUpdatedAt());
+    }
+
+    @GetMapping("/{id}/versions")
+    public List<ArticleApplicationService.ArticleVersion> versions(@PathVariable Long id) {
+        return articleService.versions(id);
+    }
+
+    @GetMapping("/{id}/versions/{versionId}")
+    public ArticleCommand version(@PathVariable Long id, @PathVariable Long versionId) {
+        var version = articleService.version(id, versionId);
+        if (version == null) throw com.blog.domain.common.DomainException.notFound("文章版本不存在");
+        return version;
+    }
+
+    @PostMapping("/{id}/preview-link")
+    public ArticleApplicationService.PreviewLink createPreviewLink(@PathVariable Long id) {
+        return articleService.createPreviewLink(id);
+    }
+
+    @GetMapping("/{id}/operations")
+    public ArticleOperations operations(@PathVariable Long id) { return operations.get(id); }
+
+    @PutMapping("/{id}/operations")
+    public ArticleOperations setOperations(@PathVariable Long id,
+            @Valid @RequestBody ArticleOperationsRequest request) {
+        return operations.set(id, request.scheduledAt(), request.series(), request.seriesOrder());
     }
 
     @Operation(summary = "发布文章")
@@ -101,6 +132,10 @@ public class AdminArticleController {
     }
 }
 
+record ArticleOperationsRequest(LocalDateTime scheduledAt,
+                                @Size(max = 120) String series,
+                                Integer seriesOrder) {}
+
 record ArticleRequest(
         @NotBlank(message = "标题不能为空") @Size(max = 120, message = "标题不能超过 120 个字符") String title,
         @Size(max = 500, message = "摘要不能超过 500 个字符") String summary,
@@ -108,5 +143,7 @@ record ArticleRequest(
         String cover,
         Long categoryId,
         List<Long> tagIds,
-        Boolean pinned) {
+        Boolean pinned,
+        @jakarta.validation.constraints.PositiveOrZero Long expectedVersion,
+        String expectedUpdatedAt) {
 }

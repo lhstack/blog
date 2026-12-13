@@ -55,6 +55,7 @@ public final class ArticleViews {
             LocalDateTime publishedAt,
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
+            long lockVersion,
             ArticleCard previous,
             ArticleCard next,
             List<ArticleCard> related) {

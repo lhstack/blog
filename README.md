@@ -248,7 +248,7 @@ Native 版按 `prod` 生成 AOT，不提供开发接口文档。它暂不支持�
 ### 数据、备份与日志
 
 - 首次启动执行幂等的 [`schema.sql`](backend/src/main/resources/db/schema.sql)，不加载种子数据。使用 SQLite 文件库，无需单独运行数据库服务。
-- 持久化数据放在 `BLOG_DATA_DIR`：`blog.db`、`attachments/` 和 `background-music/`。备份时建议先停服务再备份整个目录，避免 SQLite 的 WAL 与媒体文件不一致；恢复时一起还原。部署新 JAR 不需要替换数据目录。
+- 持久化数据放在 `BLOG_DATA_DIR`：`blog.db`、`attachments/` 和 `background-music/`。后台诊断页可下载 SQLite 备份包（需显式确认，包含数据库快照与媒体目录）。可通过恢复入口上传该 ZIP 并显式确认；接口先检查归档路径、解压大小、SQLite 完整性和核心表，再暂存为“下次启动应用”。恢复时当前数据库与媒体文件会保留在 `.restore-staging/<恢复ID>/previous` 以便回滚。建议恢复前另行保留当前数据目录副本，并先在临时副本演练。MySQL/PostgreSQL 使用数据库自身备份工具。部署新 JAR 不需要替换数据目录。
 - Log4j2 异步写入 `blog-info.log`、`blog-warn.log`、`blog-error.log`，按级别分文件。默认每 7 天或达到 100 MB 滚动压缩，可用 `BLOG_LOG_ROLL_DAYS`、`BLOG_LOG_ROLL_SIZE` 调整；旧归档不会自动删除。
 - 背景音乐最多 10 首，每首不超过 100 MB；支持 MP3、PCM WAV 和原生 FLAC。使用反向代理时，请为音乐上传接口预留至少 101 MB 的请求体上限并检查上传超时（例如 Nginx `client_max_body_size 101m`）。
 - 附件单文件上限 20 MB，可用于 Markdown 或文章封面。只有已发布文章引用的附件可匿名读取；删除前需先解除文章引用。

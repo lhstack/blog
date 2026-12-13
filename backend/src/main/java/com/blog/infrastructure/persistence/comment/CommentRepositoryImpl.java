@@ -52,28 +52,30 @@ public class CommentRepositoryImpl implements CommentRepository {
     }
 
     @Override
+    public PageResult<Comment> findApprovedPage(Long articleId, int page, int size) {
+        return search(Comment.Status.APPROVED, articleId, null, new DateRange(null, null), page, size);
+    }
+
+    @Override
     public Map<Long, Long> countApprovedByArticleIds(Collection<Long> articleIds) {
         if (articleIds == null || articleIds.isEmpty()) {
             return Map.of();
         }
-        LambdaQueryWrapper<CommentPo> wrapper = new LambdaQueryWrapper<>();
-        wrapper.select(CommentPo::getArticleId)
-                .eq(CommentPo::getStatus, Comment.Status.APPROVED.name())
-                .in(CommentPo::getArticleId, articleIds);
         Map<Long, Long> result = new HashMap<>();
-        for (CommentPo po : mapper.selectList(wrapper)) {
-            result.merge(po.getArticleId(), 1L, Long::sum);
+        for (var count : mapper.countApprovedByArticleIds(articleIds)) {
+            result.put(count.articleId(), count.total());
         }
         return result;
     }
 
     @Override
-    public PageResult<Comment> search(Comment.Status status, Long articleId, DateRange dates, int page, int size) {
+    public PageResult<Comment> search(Comment.Status status, Long articleId, String keyword, DateRange dates, int page, int size) {
         LambdaQueryWrapper<CommentPo> wrapper = new LambdaQueryWrapper<>();
         if (status != null) {
             wrapper.eq(CommentPo::getStatus, status.name());
         }
         if (articleId != null) wrapper.eq(CommentPo::getArticleId, articleId);
+        if (keyword != null && !keyword.isBlank()) wrapper.like(CommentPo::getContent, keyword.strip());
         if (dates.from() != null) wrapper.ge(CommentPo::getCreatedAt, dates.from().toString());
         if (dates.until() != null) wrapper.lt(CommentPo::getCreatedAt, dates.until().toString());
         wrapper.orderByDesc(CommentPo::getCreatedAt).orderByDesc(CommentPo::getId);
@@ -105,7 +107,7 @@ public class CommentRepositoryImpl implements CommentRepository {
 
     private Comment toDomain(CommentPo po) {
         return new Comment(po.getId(), po.getArticleId(), po.getAuthor(), po.getEmail(),
-                po.getWebsite(), po.getContent(), po.getIp(),
+                po.getWebsite(), po.getContent(), null, po.getMatchedKeyword(),
                 Comment.Status.of(po.getStatus()), po.getCreatedAt());
     }
 
@@ -117,7 +119,7 @@ public class CommentRepositoryImpl implements CommentRepository {
         po.setEmail(comment.email());
         po.setWebsite(comment.website());
         po.setContent(comment.content());
-        po.setIp(comment.ip());
+        po.setMatchedKeyword(comment.matchedKeyword());
         po.setStatus(comment.status().name());
         po.setCreatedAt(comment.createdAt());
         return po;
